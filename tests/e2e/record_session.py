@@ -22,7 +22,8 @@ QUIZZES = [
     # Correct answer written as the option text.
     {"question": "Why does the retry wait double each time?", "options": ["To spread load", "To go faster", "No reason"],
      "answer": "To spread load", "explanation": "Backoff gives the server room to recover."},
-    # Labelled options and a letter, the way the built-in quizzes are written.
+    # Labelled options and a letter, the way agents (and the built-in quizzes of earlier
+    # versions, still in stored sessions) write them.
     {"question": "What is the main purpose of this change?",
      "options": ["A) Performance improvement", "B) Bug fix", "C) New feature", "D) Refactoring"],
      "answer": "B", "explanation": "It fixes a bug."},
