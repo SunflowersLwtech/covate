@@ -1,0 +1,268 @@
+"""`covate sync`: the command a user runs to send saved quizzes to the ledger.
+
+The ledger is a stub HTTP server on 127.0.0.1 that records what it is sent; nothing here
+reaches covate.org. The command runs as a subprocess (`python -m covate sync`), the way a
+user starts it, so the token prompt, stdin and exit codes are the real ones.
+"""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import socketserver
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from covate import platform_sync
+from covate.storage import SessionStorageManager
+
+TOKEN = "tok-3f9c1a7e5b"
+
+
+class StubServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer without the host-name lookup in server_bind.
+
+    HTTPServer.server_bind calls socket.getfqdn("127.0.0.1"), a reverse DNS query; on a
+    macOS CI runner the first one took longer than the 30-second test timeout. The stub
+    never uses the name.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class Ledger:
+    """A stand-in for /api/ingest: answers with the next status in `statuses` (then the last)."""
+
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+        self.requests = []
+        ledger = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                ledger.requests.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+                status = ledger.statuses.pop(0) if len(ledger.statuses) > 1 else ledger.statuses[0]
+                payload = json.dumps({"ok": True} if status == 200 else {"error": f"stub {status}"}).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = StubServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def ledger():
+    made = []
+
+    def start(*statuses):
+        made.append(Ledger(statuses or (200,)))
+        return made[-1]
+
+    yield start
+    for one in made:
+        one.close()
+
+
+def save_sessions(project: str, n: int) -> list[str]:
+    storage = SessionStorageManager(project)
+    ids = []
+    for i in range(n):
+        session_id = f"session_{os.path.basename(project)}{i:02d}"
+        storage.save_session(
+            session_id=session_id,
+            session_data={
+                "summary": f"change {i}",
+                "quizzes": [{"question": "Q?", "options": ["yes", "no"], "answer": "yes", "explanation": "because"}],
+                "focus_areas": ["logic"],
+            },
+            quiz_score=1,
+            answers=[{"question": 0, "answer": "A"}],
+        )
+        ids.append(session_id)
+    return ids
+
+
+def run_sync(*args, cwd, env_extra=None, stdin=""):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COVATE_SYNC_")}
+    env.update(env_extra or {})
+    return subprocess.run(
+        [sys.executable, "-m", "covate", "sync", *args],
+        cwd=cwd,
+        env=env,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def make_project(tmp_path, name="app"):
+    project = tmp_path / name
+    project.mkdir()
+    return str(project)
+
+
+def test_sends_every_saved_session_with_the_token_from_the_environment(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    ids = save_sessions(project, 2)
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert f"Sent 2 quiz sessions to {stub.url}" in run.stdout
+    assert f"{stub.url}/dashboard" in run.stdout
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == sorted(ids)
+    assert {r["path"] for r in stub.requests} == {"/api/ingest"}
+    assert {r["auth"] for r in stub.requests} == {f"Bearer {TOKEN}"}
+    assert TOKEN not in run.stdout + run.stderr
+
+
+def test_reads_the_token_from_stdin_and_never_prints_it(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_sessions(project, 1)
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url}, stdin=TOKEN + "\n")
+
+    assert run.returncode == 0, run.stderr
+    assert [r["auth"] for r in stub.requests] == [f"Bearer {TOKEN}"]
+    assert TOKEN not in run.stdout + run.stderr
+
+
+def test_a_folder_without_quizzes_says_how_to_get_one_and_asks_for_nothing(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+
+    # No token anywhere: had it asked for one first, this would be exit 2 "No sync token".
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url}, stdin="")
+
+    assert run.returncode == 0, run.stderr
+    assert "No Covate quizzes saved in" in run.stdout and "quiz me" in run.stdout
+    assert stub.requests == []
+    # It looked without creating the MCP's storage folder in a directory that never had one.
+    assert not (Path(project) / ".mcp-sidecar").exists()
+
+
+def test_no_token_exits_2_and_points_at_the_dashboard(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_sessions(project, 1)
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url}, stdin="")
+
+    assert run.returncode == 2
+    assert f"{stub.url}/dashboard" in run.stderr
+    assert stub.requests == []
+
+
+@pytest.mark.parametrize(
+    "status, says",
+    [(403, "did not accept this sync token"), (401, "did not accept this sync token"), (429, "after the hour"), (503, "not taking sessions")],
+)
+def test_an_answer_every_session_would_get_stops_the_run_at_the_first(tmp_path, ledger, status, says):
+    stub = ledger(status)
+    project = make_project(tmp_path)
+    save_sessions(project, 3)
+    env = {"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN}
+
+    run = run_sync(cwd=project, env_extra=env)
+    assert run.returncode == 1
+    assert len(stub.requests) == 1
+    assert says in run.stderr and "Stopped there" in run.stderr
+
+    as_json = run_sync("--json", cwd=project, env_extra=env)
+    assert json.loads(as_json.stdout)["not_sent"] == 2
+
+
+def test_an_unreachable_ledger_stops_the_run_at_the_first(tmp_path):
+    with socket.socket() as s:  # a port nothing listens on
+        s.bind(("127.0.0.1", 0))
+        closed = f"http://127.0.0.1:{s.getsockname()[1]}"
+    project = make_project(tmp_path)
+    save_sessions(project, 3)
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": closed, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 1
+    result = json.loads(run.stdout)
+    assert (result["synced"], result["failed"], result["not_sent"]) == (0, 1, 2)
+    human = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": closed, "COVATE_SYNC_TOKEN": TOKEN})
+    assert f"Could not reach {closed}" in human.stderr
+
+
+def test_a_refusal_of_one_session_does_not_stop_the_others(tmp_path, ledger):
+    stub = ledger(400, 200)
+    project = make_project(tmp_path)
+    save_sessions(project, 3)
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 1
+    assert len(stub.requests) == 3
+    result = json.loads(run.stdout)
+    assert (result["synced"], result["failed"]) == (2, 1)
+    assert "not_sent" not in result
+
+
+def test_several_projects_in_one_run(tmp_path, ledger):
+    stub = ledger(200)
+    with_quizzes = make_project(tmp_path, "one")
+    without = make_project(tmp_path, "two")
+    ids = save_sessions(with_quizzes, 2)
+
+    run = run_sync(with_quizzes, without, cwd=str(tmp_path), env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == sorted(ids)
+    assert f"(No quizzes saved in {without}.)" in run.stdout
+
+
+def test_the_ledger_is_covate_org_unless_told_otherwise(tmp_path, monkeypatch, capsys):
+    project = make_project(tmp_path)
+    save_sessions(project, 1)
+    sent_to = []
+    monkeypatch.delenv("COVATE_SYNC_URL", raising=False)
+    monkeypatch.setenv("COVATE_SYNC_TOKEN", TOKEN)
+    monkeypatch.setattr(platform_sync, "_post", lambda url, token, body: sent_to.append(url) or (True, "{}"))
+
+    assert platform_sync.cli([project]) == 0
+    assert sent_to == ["https://covate.org"]
+
+    monkeypatch.setenv("COVATE_SYNC_URL", "https://ledger.example/")
+    assert platform_sync.cli([project]) == 0
+    assert sent_to[-1] == "https://ledger.example"
+
+
+def test_the_older_python_m_form_still_prints_json(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_sessions(project, 2)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COVATE_SYNC_")}
+    env.update({"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    run = subprocess.run(
+        [sys.executable, "-m", "covate.platform_sync", project],
+        env=env, capture_output=True, text=True, timeout=60,
+    )
+
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"synced": 2, "failed": 0, "errors": []}

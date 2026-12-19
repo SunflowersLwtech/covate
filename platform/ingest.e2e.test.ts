@@ -1,5 +1,5 @@
 // End to end: sessions the Covate MCP really stores, synced by its own sync command
-// (`python -m covate.platform_sync`) to the real /api/ingest handler, read back from
+// (`covate sync`, and the older `python -m covate.platform_sync`) to the real /api/ingest handler, read back from
 // Postgres. Before the wire format was pinned down, every real session got a 500 here
 // while hand-built test sessions passed.
 //
@@ -160,6 +160,29 @@ describe("sync from the MCP to the ledger", { skip }, () => {
     // Syncing again replaces the session rather than adding to it.
     assert.deepEqual((await syncProject(project, { TZ: "Asia/Singapore" })).result, { synced: 1, failed: 0, errors: [] });
     assert.equal((await session("1792690295_25edc417")).answers.length, 3);
+  });
+
+  it("`covate sync`, the command the docs give, sends a session and explains a refused token", async () => {
+    const project = join(scratch, "sync-command");
+    mkdirSync(join(project, ".mcp-sidecar"), { recursive: true });
+    cpSync(FIXTURE, join(project, ".mcp-sidecar", "sessions"), { recursive: true, filter: (f) => !f.endsWith("legacy_ingest_body.json") });
+    const synced = async () =>
+      (await sql<{ synced_at: Date }[]>`select synced_at from learning_session where user_id = ${userId} and client_id = '1792690295_25edc417'`)[0]?.synced_at;
+    const before = await synced();
+
+    // No COVATE_SYNC_URL default here would mean covate.org, so it is always set.
+    const run = await python(["-m", "covate", "sync", "--json", project], { COVATE_SYNC_URL: url, COVATE_SYNC_TOKEN: token, TZ: "Asia/Singapore" });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), { synced: 1, failed: 0, errors: [] });
+    const after = await synced();
+    assert.ok(after && (!before || after > before), "this run wrote the session");
+    assert.equal((await session("1792690295_25edc417")).row.question_count, 3);
+
+    // The real handler's answer to a token it does not know, as the person reads it.
+    const refused = await python(["-m", "covate", "sync", project], { COVATE_SYNC_URL: url, COVATE_SYNC_TOKEN: "not-a-real-token" });
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+    assert.match(refused.stderr, /did not accept this sync token/);
+    assert.ok(!(refused.stdout + refused.stderr).includes("not-a-real-token"));
   });
 
   it("syncs a session recorded through the MCP tool and the quiz page's submit", async () => {

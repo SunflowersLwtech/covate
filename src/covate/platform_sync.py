@@ -5,11 +5,14 @@ This module uploads those records to the ledger's ingestion API so they can be r
 in a browser. The ledger is free (GitHub sign-in, no paid tier). It is entirely opt-in:
 without a configured sync URL + token it does nothing, and the MCP is unaffected.
 
-Configure via environment:
-    COVATE_SYNC_URL    https://covate.org
-    COVATE_SYNC_TOKEN  your per-user sync token (covate.org/dashboard -> Sync token)
-
 Usage (run inside a project you've used Covate in):
+    covate sync [project_dir ...]
+
+`covate sync` asks for the sync token (covate.org/dashboard -> Sync token) without echoing
+it, or reads it from COVATE_SYNC_TOKEN, or from one line on stdin; nothing is stored. The
+ledger is COVATE_SYNC_URL, https://covate.org by default.
+
+The older form still works and prints the result as JSON:
     COVATE_SYNC_URL=... COVATE_SYNC_TOKEN=... python -m covate.platform_sync [project_dir]
 
 What goes over the wire differs from what the MCP stores locally, and the mapping is
@@ -25,10 +28,13 @@ done here rather than left to the ledger:
 
 from __future__ import annotations
 
+import argparse
+import getpass
 import json
 import os
 import re
 import sys
+from pathlib import Path
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -38,6 +44,17 @@ from .storage.session_storage import SessionStorageManager
 
 
 _LABELLED = re.compile(r"^([A-Za-z])\s*[).:]\s+")
+
+DEFAULT_SYNC_URL = "https://covate.org"
+
+# Answers that will be the same for every other session in the run: no token or a refused
+# one, the token's hourly ceiling, a ledger that is not configured. Posting the rest would
+# only spend that hour's budget, so the run stops at the first of them.
+_STOP_STATUSES = {401, 403, 429, 503}
+_HTTP_STATUS = re.compile(r"^HTTP (\d{3})\b")
+# A transport error (offline, DNS, TLS, timeout) is the same for every session too, and each
+# try can take the full 20-second timeout.
+UNREACHABLE = "unreachable: "
 
 
 def _iso_timestamp(value: Any) -> str | None:
@@ -181,7 +198,7 @@ def _post(url: str, token: str, body: dict[str, Any]) -> tuple[bool, str]:
     except urllib.error.HTTPError as e:
         return False, f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:200]}"
     except Exception as e:  # noqa: BLE001 — surface any transport error to the caller
-        return False, str(e)
+        return False, f"{UNREACHABLE}{e}"
 
 
 def sync_all(
@@ -198,25 +215,154 @@ def sync_all(
     sync_token = sync_token or os.environ.get("COVATE_SYNC_TOKEN")
     if not sync_url or not sync_token:
         return {"synced": 0, "failed": 0, "skipped": "COVATE_SYNC_URL / COVATE_SYNC_TOKEN not set"}
+    summary, _stopped = _sync_project(project_directory, sync_url, sync_token, limit)
+    return summary
 
+
+def _status(error: str) -> int | None:
+    """The HTTP status in a `_post` error message ("HTTP 403: ..."), if there is one."""
+    match = _HTTP_STATUS.match(error)
+    return int(match.group(1)) if match else None
+
+
+def _sync_project(project_directory: str, url: str, token: str, limit: int = 200) -> tuple[dict[str, Any], bool]:
+    """Post a project's stored sessions; the summary, and whether it stopped early.
+
+    It stops at the first answer every later session would get too (see _STOP_STATUSES);
+    the summary then counts the sessions it did not try as "not_sent".
+    """
     storage = SessionStorageManager(project_directory)
     entries = storage.list_sessions(limit=limit)
     synced = failed = 0
     errors: list[str] = []
-    for entry in entries:
+    for position, entry in enumerate(entries):
         session_id = entry.get("sid") or entry.get("session_id")
         if not session_id:
             continue
         record = storage.load_session(session_id)
         if not record:
             continue
-        ok, msg = _post(sync_url, sync_token, _map_session(record))
+        ok, msg = _post(url, token, _map_session(record))
         if ok:
             synced += 1
+            continue
+        failed += 1
+        errors.append(f"{session_id}: {msg}")
+        if _status(msg) in _STOP_STATUSES or msg.startswith(UNREACHABLE):
+            summary: dict[str, Any] = {"synced": synced, "failed": failed, "errors": errors[:5]}
+            not_sent = len(entries) - position - 1
+            if not_sent:
+                summary["not_sent"] = not_sent
+            return summary, True
+    return {"synced": synced, "failed": failed, "errors": errors[:5]}, False
+
+
+def has_sessions(project_directory: str) -> bool:
+    """Whether the MCP has saved any quiz in this project (without creating its folder)."""
+    return (Path(project_directory).resolve() / ".mcp-sidecar" / "sessions" / "index.json").is_file()
+
+
+def _read_token(url: str) -> str | None:
+    """The sync token: $COVATE_SYNC_TOKEN, else a prompt that does not echo, else one stdin line."""
+    token = os.environ.get("COVATE_SYNC_TOKEN", "").strip()
+    if token:
+        return token
+    stdin = sys.stdin
+    if stdin is None:
+        return None
+    try:
+        if stdin.isatty():
+            return getpass.getpass(f"Sync token (reveal it at {url}/dashboard): ").strip() or None
+        return stdin.readline().strip() or None
+    except (EOFError, KeyboardInterrupt, OSError):
+        return None
+
+
+def _explain(error: str, url: str) -> str:
+    """One failed session's error ("<session id>: <message>"), with what to do about it."""
+    message = error.split(": ", 1)[-1]
+    if message.startswith(UNREACHABLE):
+        return f"Could not reach {url} ({message[len(UNREACHABLE):]}). Check the connection and try again."
+    code = _status(message)
+    if code in (401, 403):
+        return f"{url} did not accept this sync token. If you rotated it, reveal the current one at {url}/dashboard."
+    if code == 429:
+        return "This token has used its sends for this hour. Run covate sync again after the hour."
+    if code == 503:
+        return f"{url} is not taking sessions right now. Try again later."
+    return error
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def cli(argv: list[str]) -> int:
+    """`covate sync`: send the quizzes saved in one or more projects to the learning ledger."""
+    parser = argparse.ArgumentParser(
+        prog="covate sync",
+        description="Send the quizzes Covate saved in a project to your learning ledger on covate.org.",
+    )
+    parser.add_argument("projects", nargs="*", help="project folders (default: this one)")
+    parser.add_argument("--url", help=f"the ledger (default: $COVATE_SYNC_URL or {DEFAULT_SYNC_URL})")
+    parser.add_argument("--json", action="store_true", help="print the result as JSON")
+    args = parser.parse_args(argv)
+
+    url = (args.url or os.environ.get("COVATE_SYNC_URL") or DEFAULT_SYNC_URL).rstrip("/")
+    projects = [os.path.abspath(p) for p in (args.projects or [os.getcwd()])]
+    with_sessions = [p for p in projects if has_sessions(p)]
+    without = [p for p in projects if p not in with_sessions]
+
+    # Check for quizzes before asking for a token: someone in the wrong folder should hear
+    # that, not be asked for a secret first.
+    if not with_sessions:
+        if args.json:
+            print(json.dumps({"synced": 0, "failed": 0, "errors": [], "skipped": "no sessions"}, indent=2))
         else:
-            failed += 1
-            errors.append(f"{session_id}: {msg}")
-    return {"synced": synced, "failed": failed, "errors": errors[:5]}
+            print(
+                f"No Covate quizzes saved in {', '.join(without)} yet.\n"
+                "Ask your coding agent to \"quiz me on what you just changed\", answer the quiz, "
+                "then run covate sync again from that project's folder."
+            )
+        return 0
+
+    token = _read_token(url)
+    if not token:
+        print(
+            f"No sync token. Reveal yours at {url}/dashboard, then run covate sync again and paste it, "
+            "or set COVATE_SYNC_TOKEN.",
+            file=sys.stderr,
+        )
+        return 2
+
+    total: dict[str, Any] = {"synced": 0, "failed": 0, "errors": []}
+    stopped = False
+    for project in with_sessions:
+        result, stopped = _sync_project(project, url, token)
+        total["synced"] += result["synced"]
+        total["failed"] += result["failed"]
+        total["errors"].extend(result["errors"])
+        if "not_sent" in result:
+            total["not_sent"] = total.get("not_sent", 0) + result["not_sent"]
+        if stopped:
+            # Same token, same answer for every other project: do not try them.
+            break
+    total["errors"] = total["errors"][:5]
+
+    if args.json:
+        print(json.dumps(total, indent=2))
+    else:
+        if total["synced"]:
+            print(f"Sent {_plural(total['synced'], 'quiz session')} to {url}. See them at {url}/dashboard")
+        if total["failed"]:
+            print(f"{_plural(total['failed'], 'session')} not sent:", file=sys.stderr)
+            for line in dict.fromkeys(_explain(e, url) for e in total["errors"]):
+                print(f"  {line}", file=sys.stderr)
+        if stopped:
+            print("Stopped there: nothing else was sent.", file=sys.stderr)
+        for project in without:
+            print(f"(No quizzes saved in {project}.)")
+    return 0 if total["failed"] == 0 else 1
 
 
 def main() -> int:

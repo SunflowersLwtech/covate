@@ -36,8 +36,18 @@ A context-aware **Model Context Protocol (MCP)** server that acts as a learning 
 
 The MCP server in this repo is free and open-source (MIT) — run it locally, no account required.
 The optional hosted **[learning ledger](https://covate.org/dashboard)** is free too: sign in with
-GitHub, then run `COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN=<your token> python -m
-covate.platform_sync` from a project to push your local sessions up and review them in a browser:
+GitHub, then, in a project you have taken a quiz in, run `covate sync` with whichever copy of
+Covate you installed:
+
+```bash
+uvx --from git+https://github.com/SunflowersLwtech/covate covate sync   # Claude Code plugin, or anyone with uv
+~/covate/covate/bin/covate sync                                         # the one-line installer's copy
+```
+
+It asks for your sync token (reveal it on the dashboard) without showing it, sends that
+project's quiz sessions, and stores nothing; set `COVATE_SYNC_TOKEN` to skip the question.
+(On Windows the installer's copy is `%USERPROFILE%\covate\covate\Scripts\covate.exe`.) Then review them in a
+browser:
 
 - ☁️ **Sync** your learning sessions from any machine
 - 📖 **Every synced session**, newest first, with its score
@@ -572,6 +582,8 @@ We're building toward a **Personalized Learning Center** that grows with you. He
 | `MCP_DEBUG` | `false` | Enable debug logging (`true`, `1`, `yes`, `on`) |
 | `MCP_TIMEOUT` | `120000` | MCP server startup timeout in ms |
 | `MAX_MCP_OUTPUT_TOKENS` | `25000` | Maximum tokens for MCP output |
+| `COVATE_SYNC_TOKEN` | — | `covate sync`: your sync token, instead of typing it when asked |
+| `COVATE_SYNC_URL` | `https://covate.org` | `covate sync`: the ledger to send sessions to |
 
 ---
 
