@@ -21,10 +21,12 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-// A command to type, one per line, so it can be selected and copied whole.
+// A command to type, one per line, so it can be selected and copied whole. A line too long
+// for the page wraps instead of scrolling sideways: a phone shows no scrollbar on the box,
+// so the rest of the command only looked cut off. A wrapped line still copies as one.
 function Command({ lines }: { lines: readonly string[] }) {
   return (
-    <pre className="mt-3 overflow-x-auto rounded-lg bg-deep px-3 py-2 font-mono text-[11px] leading-6 text-accent">
+    <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-deep px-3 py-2 font-mono text-[11px] leading-6 text-accent">
       <code>{lines.join("\n")}</code>
     </pre>
   );

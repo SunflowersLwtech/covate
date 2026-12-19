@@ -52,7 +52,7 @@ export default function SyncToken() {
       <p className="text-sm text-secondary">
         {t.rich("intro", {
           code: (chunks) => (
-            <code className="block overflow-x-auto rounded bg-deep px-3 py-2 font-mono text-[11px] text-accent">{chunks}</code>
+            <code className="block overflow-x-auto break-words rounded bg-deep px-3 py-2 font-mono text-[11px] text-accent">{chunks}</code>
           ),
           command: SYNC_COMMAND,
         })}

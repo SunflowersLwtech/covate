@@ -29,6 +29,14 @@ function render(locale: string, sessions: SessionRow[]) {
   );
 }
 
+/** The first-run steps as listed, one per <li>: the number on its badge and its heading. */
+function listedSteps(html: string) {
+  return html.split("<li").slice(1).map((li) => ({
+    number: /<span[^>]*>(\d+)<\/span>/.exec(li)?.[1],
+    heading: /<h3[^>]*>(.*?)<\/h3>/s.exec(li)?.[1],
+  }));
+}
+
 const SESSION: SessionRow = {
   project: "parser",
   change_summary: "parse_header returns None on a blank line",
@@ -49,6 +57,15 @@ for (const locale of LOCALES) {
     assert.ok(at.every((i) => i >= 0), `every command is on the page: ${at}`);
     assert.deepEqual([...at].sort((a, b) => a - b), at);
     assert.equal((html.match(/<li/g) ?? []).length, 3);
+    // In the order someone does them: install, the quiz, then sync. The two commands do not
+    // place the quiz step, which has no command.
+    const listed = listedSteps(html);
+    assert.deepEqual(
+      listed.map((s) => s.heading),
+      ["install", "quiz", "sync"].map((key) => t.firstRun[key].title),
+      "the steps in order",
+    );
+    assert.deepEqual(listed.map((s) => s.number), ["1", "2", "3"], "numbered 1, 2, 3");
     for (const label of Object.values(t.stats) as string[]) assert.ok(!html.includes(`>${label}<`), `no "${label}" tile`);
   });
 
