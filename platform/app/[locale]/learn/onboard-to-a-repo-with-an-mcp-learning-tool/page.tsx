@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { GITHUB, SITE } from "../../../lib/site";
-import { NOVEMBER_CONTENT_UPDATED } from "../../../lib/content-dates";
+import { DECEMBER_CONTENT_UPDATED } from "../../../lib/content-dates";
 import { Evidence } from "../../../_geo/Evidence";
 import { SignInCta } from "../../../_components/SignInCta";
 import { NAV, SiteHeader } from "../../../_components/SiteHeader";
@@ -44,6 +44,10 @@ export async function generateMetadata(): Promise<Metadata> {
   return (await getLocale()) === "zh-CN" ? zhMetadata(metadata, zh.TITLE, zh.DESCRIPTION) : metadata;
 }
 
+// A command in running text. break-words: the uvx line holds a 46-character address that
+// does not fit on one line of a 390px phone, and without it the text runs past the card.
+const COMMAND = "font-mono text-xs break-words";
+
 const STEPS = [
   {
     n: "01",
@@ -73,7 +77,16 @@ const STEPS = [
   {
     n: "06",
     title: "Sync the ledger and watch the trend",
-    body: "Sign in with GitHub at covate.org/dashboard, reveal your sync token, and run COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN=<token> python -m covate.platform_sync from the project. The ledger shows each synced session with its score, your running accuracy, and the topics you answer worst — onboarding progress as a curve instead of a feeling.",
+    body: (
+      <>
+        Sign in with GitHub at covate.org/dashboard and reveal your sync token, then, in a project you have taken a quiz
+        in, run <code className={COMMAND}>covate sync</code> and paste the token when it asks. With the Claude Code
+        plugin, or anywhere uv is installed, that command is{" "}
+        <code className={COMMAND}>uvx --from git+https://github.com/SunflowersLwtech/covate covate sync</code>. The ledger
+        shows each synced session with its score, your running accuracy, and the topics you answer worst — onboarding
+        progress as a curve instead of a feeling.
+      </>
+    ),
   },
 ] as const;
 
@@ -88,7 +101,7 @@ const FAQ = [
   },
   {
     q: "Do I need an account to use it?",
-    a: "No — the MCP server runs locally with no account required, and works fully offline of any identity. The cloud learning ledger on covate.org is optional on top: sign in with GitHub (device flow), reveal a sync token in the dashboard, and push sessions up with python -m covate.platform_sync to track accuracy and weak topics across projects and time.",
+    a: "No — the MCP server runs locally with no account required, and works fully offline of any identity. The cloud learning ledger on covate.org is optional on top: sign in with GitHub (device flow), reveal a sync token in the dashboard, and push sessions up with covate sync to track accuracy and weak topics across projects and time.",
   },
   {
     q: "What does it not do? ",
@@ -109,7 +122,7 @@ const ld = [
     description: DESCRIPTION,
     inLanguage: "en",
     datePublished: "2026-08-16",
-    dateModified: NOVEMBER_CONTENT_UPDATED,
+    dateModified: DECEMBER_CONTENT_UPDATED,
     mainEntityOfPage: { "@type": "WebPage", "@id": URL },
     author: { "@id": SITE + "#organization" },
     publisher: { "@id": SITE + "#organization" },

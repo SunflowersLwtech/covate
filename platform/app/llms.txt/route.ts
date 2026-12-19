@@ -19,10 +19,12 @@ const BODY = `# Covate
   interactive quizzes from your recent code changes; \`debug_search\` gives project-level debug
   memory. Runs locally, no account required.
 - Free learning ledger (${SITE}/dashboard): sign in with GitHub (device flow), reveal your sync
-  token in the dashboard's "Sync token" section, then run
-  \`COVATE_SYNC_URL=${SITE} COVATE_SYNC_TOKEN=<token> python -m covate.platform_sync\` from a project
-  to push your local learning sessions up. The ledger shows each synced session with its score, totals and running accuracy,
-  and the topics you answer worst. You can reveal or rotate your sync token there at any time.
+  token in the dashboard's "Sync token" section, then, in a project you have taken a quiz in, run
+  \`covate sync\` and paste the token when it asks. With the Claude Code plugin, or anywhere uv is
+  installed, that command is \`uvx --from git+${GITHUB} covate sync\`. It sends that project's
+  sessions up and stores nothing. The ledger shows each synced session with its score, totals and
+  running accuracy, and the topics you answer worst. You can reveal or rotate your sync token
+  there at any time.
 - Not built yet, so not offered: progress-over-time charts, spaced-repetition study plans,
   team/org accounts, and any paid plan.
 

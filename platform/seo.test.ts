@@ -8,7 +8,7 @@ import sitemap from "./app/sitemap";
 import { GET as llms } from "./app/llms.txt/route";
 import { GET as full } from "./app/llms-full.txt/route";
 import { SITE } from "./app/lib/site";
-import { NOVEMBER_CONTENT_UPDATED } from "./app/lib/content-dates";
+import { DECEMBER_CONTENT_UPDATED, NOVEMBER_CONTENT_UPDATED } from "./app/lib/content-dates";
 
 const root = join(import.meta.dirname, "app");
 // Authenticated ledger and the catch-all notFound page are not public content.
@@ -138,19 +138,116 @@ test("route groups retain their source paths for metadata checks", () => {
   }
 });
 
+function assertContentDate(path: string, constant: string, date: string) {
+  assert.equal(sitemap().find((entry) => entry.url === SITE + (path === "/" ? "" : path))?.lastModified, date);
+  const page = pages(root).find((page) => page.path === path)!;
+  const source = readFileSync(page.file, "utf8");
+  assert.match(source, new RegExp(`import \\{ ${constant} \\} from "[^"]*lib/content-dates"`));
+  let found = false;
+  visit(source, (node) => {
+    if (!ts.isObjectLiteralExpression(node) || property(node, "@type")?.initializer.getText() !== '"Article"') return;
+    found = true;
+    assert.equal(property(node, "dateModified")?.initializer.getText(), constant);
+  });
+  assert.ok(found, `${path}: Article metadata not found`);
+}
+
 test("November content dates agree in the sitemap and Article metadata", () => {
   assert.equal(NOVEMBER_CONTENT_UPDATED, "2026-11-19");
-  for (const path of ["/", "/learn/onboard-to-a-repo-with-an-mcp-learning-tool", "/learn/how-to-debug-with-ai-without-losing-the-skill"]) {
-    assert.equal(sitemap().find((entry) => entry.url === SITE + (path === "/" ? "" : path))?.lastModified, NOVEMBER_CONTENT_UPDATED);
-    const page = pages(root).find((page) => page.path === path)!;
-    const source = readFileSync(page.file, "utf8");
-    assert.match(source, /import \{ NOVEMBER_CONTENT_UPDATED \} from "[^"]*lib\/content-dates"/);
-    let found = false;
-    visit(source, (node) => {
-      if (!ts.isObjectLiteralExpression(node) || property(node, "@type")?.initializer.getText() !== '"Article"') return;
-      found = true;
-      assert.equal(property(node, "dateModified")?.initializer.getText(), "NOVEMBER_CONTENT_UPDATED");
-    });
-    assert.ok(found, `${path}: Article metadata not found`);
+  for (const path of ["/", "/learn/how-to-debug-with-ai-without-losing-the-skill"]) {
+    assertContentDate(path, "NOVEMBER_CONTENT_UPDATED", NOVEMBER_CONTENT_UPDATED);
   }
+});
+
+// `covate sync` replaced `python -m covate.platform_sync` on 19 December 2026. The module form
+// only works where `python` itself has Covate installed, which is neither the Claude Code
+// plugin nor the one-line installer. The two guides that teach syncing (in both languages)
+// and the two llms files give the uvx form, which runs wherever uv is.
+const RETIRED_COMMAND = /python -m covate\.platform_sync|COVATE_SYNC_URL=/;
+const UVX_SYNC = /uvx --from git\+https:\/\/github\.com\/SunflowersLwtech\/covate covate sync/;
+
+function assertTeachesSync(source: string, name: string) {
+  assert.doesNotMatch(source, RETIRED_COMMAND, `${name}: still teaches the module command`);
+  assert.match(source, UVX_SYNC, `${name}: the uvx form of covate sync is missing`);
+}
+
+const GUIDES = ["onboard-to-a-repo-with-an-mcp-learning-tool", "keep-a-learning-ledger-from-your-commits"];
+
+test("the guides that teach syncing and the llms files say `covate sync`, never the module command", async () => {
+  for (const slug of GUIDES) {
+    for (const edition of ["page.tsx", "zh-CN.tsx"]) {
+      assertTeachesSync(readFileSync(join(root, "[locale]", "learn", slug, edition), "utf8"), `${slug}/${edition}`);
+    }
+  }
+  for (const [name, response] of [["llms.txt", await llms()], ["llms-full.txt", await full()]] as const) {
+    assertTeachesSync(await response.text(), name);
+  }
+});
+
+test("the guides that now teach `covate sync` carry the date of that change", () => {
+  assert.equal(DECEMBER_CONTENT_UPDATED, "2026-12-19");
+  for (const slug of GUIDES) {
+    assertContentDate("/learn/" + slug, "DECEMBER_CONTENT_UPDATED", DECEMBER_CONTENT_UPDATED);
+  }
+});
+
+// Since 19 December 2026 the coding agent writes the questions (2 to 6 options, usually 3 per
+// session). The facts panel under every guide used to promise 7 change-type templates with
+// 4 options each.
+const QUIZ_FACTS = {
+  en: { says: [/coding agent writes the questions/, /usually 3 per session/, /2 to 6 options/], retired: [/template/, /4 options/] },
+  "zh-CN": { says: [/题目由你的 AI 编程助手/, /通常 3 道/, /2 到 6 个选项/], retired: [/模板/, /4 个选项/] },
+};
+const quizFact = (locale: string) =>
+  (JSON.parse(readFileSync(join(import.meta.dirname, "messages", locale, "evidence.json"), "utf8")) as { facts: { session: { a: string } } }).facts.session.a;
+
+function assertQuizFact(session: string, locale: string) {
+  const want = QUIZ_FACTS[locale as keyof typeof QUIZ_FACTS];
+  for (const s of want.retired) assert.doesNotMatch(session, s, `${locale}: facts.session.a still says ${s}`);
+  for (const s of want.says) assert.match(session, s, `${locale}: facts.session.a should say ${s}`);
+}
+
+test("the facts panel says who writes the questions and how many options they have, in both languages", () => {
+  for (const locale of Object.keys(QUIZ_FACTS)) assertQuizFact(quizFact(locale), locale);
+});
+
+test("both checks catch the wording they replaced", () => {
+  // The sentences as they stood before, each of which must fail.
+  const oldSteps = [
+    "Sign in with GitHub at covate.org/dashboard, reveal your sync token, and run COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN=<token> python -m covate.platform_sync from the project.",
+    "在项目里运行 COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN=<token> python -m covate.platform_sync。",
+    "python -m covate.platform_sync",
+  ];
+  for (const old of oldSteps) {
+    assert.throws(() => assertTeachesSync(old, "/fixture"), /still teaches the module command/, JSON.stringify(old));
+  }
+  assert.throws(() => assertTeachesSync("run covate sync", "/fixture"), /uvx form of covate sync is missing/);
+  assert.doesNotThrow(() => assertTeachesSync("run covate sync, or uvx --from git+https://github.com/SunflowersLwtech/covate covate sync", "/fixture"));
+
+  // Fixed sentences, not the catalogs: this test is about the checks, the one above about the site.
+  const fact = "Your coding agent writes the questions: usually 3 per session, with 2 to 6 options.";
+  const factZh = "题目由你的 AI 编程助手（agent）来写：一次会话通常 3 道，有 2 到 6 个选项。";
+  assert.doesNotThrow(() => assertQuizFact(fact, "en"));
+  assert.doesNotThrow(() => assertQuizFact(factZh, "zh-CN"));
+  // One change each: a retired phrase back, or a promised phrase gone.
+  for (const [from, to, failure] of [
+    ["2 to 6 options", "4 options", /still says \/4 options\//],
+    ["usually 3 per session", "usually 3 per session, from templates", /still says \/template\//],
+    ["coding agent writes the questions", "questions are chosen", /should say \/coding agent writes the questions\//],
+  ] as const) {
+    assert.throws(() => assertQuizFact(fact.replace(from, to), "en"), failure);
+  }
+  for (const [from, to, failure] of [
+    ["2 到 6 个选项", "4 个选项", /still says \/4 个选项\//],
+    ["通常 3 道", "由模板生成，通常 3 道", /still says \/模板\//],
+    ["题目由你的 AI 编程助手（agent）来写", "题目另有来源", /should say \/题目由你的 AI 编程助手\//],
+  ] as const) {
+    assert.throws(() => assertQuizFact(factZh.replace(from, to), "zh-CN"), failure);
+  }
+  // The retired sentences themselves.
+  assert.throws(
+    () => assertQuizFact("A session defaults to 3 questions with 4 options each, generated from 7 change-type templates and aimed at 5 focus areas.", "en"),
+    /still says \/template\//,
+  );
+  assert.throws(() => assertQuizFact("一次会话默认 3 道题、每题 4 个选项，由 7 种变更类型模板生成，聚焦 5 个方面。", "zh-CN"), /still says \/模板\//);
 });
