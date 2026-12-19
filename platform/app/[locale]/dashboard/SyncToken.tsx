@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { useState } from "react";
+import { SYNC_COMMAND } from "./commands";
 
 /**
  * Reveal / copy / rotate the sync token.
@@ -53,7 +54,7 @@ export default function SyncToken() {
           code: (chunks) => (
             <code className="block overflow-x-auto rounded bg-deep px-3 py-2 font-mono text-[11px] text-accent">{chunks}</code>
           ),
-          placeholder: "<token>",
+          command: SYNC_COMMAND,
         })}
       </p>
 
