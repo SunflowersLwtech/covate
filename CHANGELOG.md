@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`covate sync`** sends the quizzes saved in a project to the learning ledger, from whichever copy of Covate is installed (`uvx --from git+https://github.com/SunflowersLwtech/covate covate sync` for the Claude Code plugin and other uv users). The ledger defaults to covate.org; the token is asked for without echoing (or read from `COVATE_SYNC_TOKEN`, or one line on stdin) and never stored. It checks the folder has quizzes before asking for anything, says how to get a first one if not, and stops at the first answer every other session would get too (a refused token, the hourly limit, an unreachable ledger) instead of trying all 200. `python -m covate.platform_sync` still works and still prints JSON.
+
 ### Changed
 - **`covate@covate` no longer includes the MCP server; run `/plugin install covate-mcp@covate` to keep it.** The Claude Code plugin is now two: `covate` (the review skill and its two commands, no server) and `covate-mcp` (the MCP server). `covate` is the one in Anthropic's plugin directory, which refuses servers that run on the user's computer from organizations it has not verified; `covate-mcp` is in this repository's marketplace only. Updating an existing `covate@covate` install drops the server without a message, and the server's tools are now named under `plugin:covate-mcp:covate`, so permission rules saved for the old name need adding again.
 - Both plugins live under `plugins/` (the marketplace entries point there) and run one pinned commit of this repository with uvx instead of the plugin folder itself. The commands no longer pre-approve the shell. Each folder carries its own README (what runs, what is stored, what is sent) and license.
