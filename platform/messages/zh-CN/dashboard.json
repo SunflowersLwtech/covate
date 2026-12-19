@@ -22,18 +22,34 @@
     "correct": "答对",
     "accuracy": "正确率"
   },
+  "firstRun": {
+    "eyebrow": "还没有同步任何内容",
+    "title": "三步，让第一次测验出现在这里",
+    "intro": "这个台账里的内容，来自你的编程 agent 针对你自己的改动出的测验。这个账号还没有收到任何测验，下面是让第一次测验出现在这里的步骤。",
+    "install": {
+      "title": "把 Covate 装进你的编程 agent",
+      "body": "在 Claude Code 里输入下面两条命令。Cursor、Codex 等其它 MCP 客户端，请按 <link>GitHub 上的安装步骤</link>操作。"
+    },
+    "quiz": {
+      "title": "让它就一次改动出题",
+      "body": "等 agent 改完一段代码后，对它说<q>考考我刚才改的内容</q>。它会就这次改动出题，并在浏览器里打开。"
+    },
+    "sync": {
+      "title": "发送到这个台账",
+      "body": "在终端里进入那个项目的文件夹，运行下面这条命令；它问令牌时，粘贴你的同步令牌（在下方查看）。它会发送这个项目的测验记录，令牌不会被保存。"
+    }
+  },
   "topics": {
     "title": "需要重温的概念",
     "empty": "还没有主题数据——用 MCP 考考自己，结果就会出现在这里。"
   },
   "sessions": {
     "title": "最近的学习会话",
-    "fallbackName": "会话",
-    "empty": "还没有同步任何会话。在一个你用过 Covate 的项目里运行 <code>COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN={placeholder} python -m covate.platform_sync</code>，把本地的学习历史推送到这里。你的令牌可以在下方「同步令牌」一节查看。"
+    "fallbackName": "会话"
   },
   "syncToken": {
     "title": "同步令牌",
-    "intro": "MCP 同步客户端用这个令牌进行身份验证。在一个你用过 Covate 的项目里运行 <code>COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN={placeholder} python -m covate.platform_sync</code> 它相当于密码：任何持有它的东西都可以往你的台账里写入会话。",
+    "intro": "在一个你做过测验的项目里运行 <code>{command}</code>，它问令牌时粘贴这个令牌。它相当于密码：任何持有它的东西都可以往你的台账里写入会话。",
     "copy": "复制",
     "copied": "已复制",
     "fetching": "获取中…",

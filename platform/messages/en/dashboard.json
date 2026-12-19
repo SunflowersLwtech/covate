@@ -22,18 +22,34 @@
     "correct": "Correct",
     "accuracy": "Accuracy"
   },
+  "firstRun": {
+    "eyebrow": "Nothing synced yet",
+    "title": "Your first quiz here, in three steps",
+    "intro": "This ledger fills with the quizzes your coding agent writes about your own changes. Nothing has reached this account yet; this is how the first one gets here.",
+    "install": {
+      "title": "Add Covate to your coding agent",
+      "body": "In Claude Code, type these two commands. For Cursor, Codex and other MCP clients, follow the <link>install steps on GitHub</link>."
+    },
+    "quiz": {
+      "title": "Ask for a quiz on a change",
+      "body": "After your agent has changed some code, tell it <q>quiz me on what you just changed</q>. It writes questions about that change and opens them in your browser."
+    },
+    "sync": {
+      "title": "Send it to this ledger",
+      "body": "In a terminal, from that project's folder, run this and paste your sync token when it asks (reveal it below). It sends that project's quiz sessions; the token is not saved anywhere."
+    }
+  },
   "topics": {
     "title": "Concepts to revisit",
     "empty": "No topic data yet — quiz yourself with the MCP and it'll show up here."
   },
   "sessions": {
     "title": "Recent learning sessions",
-    "fallbackName": "Session",
-    "empty": "No sessions synced yet. From a project you have used Covate in, run <code>COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN={placeholder} python -m covate.platform_sync</code> to push your local learning history here. Reveal your token in the Sync token section below."
+    "fallbackName": "Session"
   },
   "syncToken": {
     "title": "Sync token",
-    "intro": "The MCP sync client authenticates with this token. From a project you have used Covate in, run <code>COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN={placeholder} python -m covate.platform_sync</code> It is a password: anything holding it can write sessions to your ledger.",
+    "intro": "From a project you have taken a quiz in, run <code>{command}</code> and paste this token when it asks. It is a password: anything holding it can write sessions to your ledger.",
     "copy": "Copy",
     "copied": "Copied",
     "fetching": "Fetching…",

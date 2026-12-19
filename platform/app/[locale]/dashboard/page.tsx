@@ -3,10 +3,10 @@ import { cookies } from "next/headers";
 import { getTranslations } from "next-intl/server";
 import { authConfigured, SESSION_COOKIE, verifySession, webAuthConfigured } from "../../lib/auth";
 import DeviceSignIn from "./DeviceSignIn";
+import { LedgerBody, type SessionRow, type TopicRow } from "./LedgerBody";
 import SyncToken from "./SyncToken";
 import { db } from "../../lib/db";
 import { GITHUB } from "../../lib/site";
-import { SectionFigure } from "../../_components/SectionFigure";
 import { NAV, SIGN_OUT, SiteHeader } from "../../_components/SiteHeader";
 
 export const dynamic = "force-dynamic";
@@ -21,14 +21,6 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-type SessionRow = {
-  project: string | null;
-  change_summary: string | null;
-  question_count: number;
-  correct_count: number;
-  completed_at: string | null;
-};
-type TopicRow = { topic: string; total: number; correct: number };
 type UserRow = { name: string | null; github_login: string; avatar_url: string | null };
 
 async function loadData(userId: string) {
@@ -111,15 +103,6 @@ async function SignIn({ configured, error }: { configured: boolean; error?: stri
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-border bg-surface/40 p-5">
-      <p className="text-3xl font-semibold text-primary">{value}</p>
-      <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.2em] text-dim">{label}</p>
-    </div>
-  );
-}
-
 export default async function DashboardPage({
   searchParams,
 }: {
@@ -145,9 +128,6 @@ export default async function DashboardPage({
 
   const t = await getTranslations("dashboard");
   const { user, sessions, topics } = data;
-  const totalQ = sessions.reduce((n, s) => n + (s.question_count || 0), 0);
-  const totalC = sessions.reduce((n, s) => n + (s.correct_count || 0), 0);
-  const accuracy = totalQ > 0 ? Math.round((totalC / totalQ) * 100) : 0;
 
   return (
     <Shell signedIn>
@@ -162,59 +142,7 @@ export default async function DashboardPage({
         </div>
       </div>
 
-      <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Stat label={t("stats.sessions")} value={String(sessions.length)} />
-        <Stat label={t("stats.questions")} value={String(totalQ)} />
-        <Stat label={t("stats.correct")} value={String(totalC)} />
-        <Stat label={t("stats.accuracy")} value={`${accuracy}%`} />
-      </div>
-
-      <SectionFigure src="/media/still-3.webp" className="mt-8" />
-
-      {/* Weak topics */}
-      <section className="mt-10">
-        <h2 className="text-lg font-semibold text-primary">{t("topics.title")}</h2>
-        {topics.length ? (
-          <ul className="mt-4 space-y-2">
-            {topics.map((tp) => {
-              const pct = tp.total > 0 ? Math.round((tp.correct / tp.total) * 100) : 0;
-              return (
-                <li key={tp.topic} className="flex items-center justify-between rounded-lg border border-border bg-surface/30 px-4 py-3">
-                  <span className="text-sm text-secondary">{tp.topic}</span>
-                  <span className="font-mono text-xs text-dim">{tp.correct}/{tp.total} · {pct}%</span>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm text-dim">{t("topics.empty")}</p>
-        )}
-      </section>
-
-      {/* Recent sessions */}
-      <section className="mt-10">
-        <h2 className="text-lg font-semibold text-primary">{t("sessions.title")}</h2>
-        {sessions.length ? (
-          <div className="mt-4 divide-y divide-border border-y border-border">
-            {sessions.map((s, i) => (
-              <div key={i} className="flex items-center justify-between py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-primary">{s.change_summary ?? s.project ?? t("sessions.fallbackName")}</p>
-                  {s.project ? <p className="font-mono text-[11px] text-dim">{s.project}</p> : null}
-                </div>
-                <span className="ml-4 shrink-0 font-mono text-xs text-secondary">{s.correct_count}/{s.question_count}</span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="mt-4 rounded-xl border border-border bg-surface/40 p-5 text-sm text-secondary">
-            {t.rich("sessions.empty", {
-              code: (chunks) => <code className="rounded bg-deep px-1.5 py-0.5 font-mono text-accent">{chunks}</code>,
-              placeholder: "<token>",
-            })}
-          </div>
-        )}
-      </section>
+      <LedgerBody sessions={sessions} topics={topics} />
 
       {/* Sync token — always reachable, not a one-time reveal */}
       <section className="mt-10">

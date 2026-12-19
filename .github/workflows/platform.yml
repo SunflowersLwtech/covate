@@ -41,6 +41,8 @@ jobs:
         run: npm run test:ingest
       - name: Ops surface unit tests (the Postgres part runs in sync-e2e.yml)
         run: npm run test:ops
+      - name: Dashboard first run (an account with nothing synced gets the three steps)
+        run: npm run test:dashboard
       - name: Privacy notice matches what analytics and its server keep
         run: npm run test:privacy
       - name: Build (prerenders every page in every locale)
