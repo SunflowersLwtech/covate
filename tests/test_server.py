@@ -5,6 +5,7 @@ subprocess: the server runs inside the test through fastmcp's in-memory transpor
 """
 
 import threading
+from pathlib import Path
 import time
 import webbrowser
 from urllib.parse import parse_qs, urlparse
@@ -15,11 +16,29 @@ from fastmcp.exceptions import ToolError
 
 from covate import __version__
 from covate.server import SERVER_NAME
-from covate.storage import DebugRetrieval
+from covate.storage import DebugRetrieval, SessionStorageManager
 
 EXPECTED_TOOLS = {"learning_session", "debug_search", "debug_record", "term_get"}
 EXPECTED_PROMPTS = {"agent_guidelines", "quiz_template"}
 SUBMIT_DEADLINE_S = 20
+
+# What an agent following the tool's schema writes: questions about this change. The
+# extra "concept" key is one an agent may add; the schema lets it through.
+QUIZZES = [
+    {
+        "question": "Why does parse_header() now return None instead of raising on an empty line?",
+        "options": ["Callers treat None as end of headers", "Raising was too slow", "Python 3.12 requires it"],
+        "answer": "Callers treat None as end of headers",
+        "explanation": "read_headers() loops until parse_header() returns None.",
+        "concept": "sentinel return values",
+    },
+    {
+        "question": "What breaks if a header line is only whitespace?",
+        "options": ["Nothing, strip() makes it empty", "The parser crashes", "The header is duplicated"],
+        "answer": 0,
+        "explanation": "The line is stripped before the empty check.",
+    },
+]
 
 
 def _schema(tool):
@@ -64,6 +83,13 @@ async def test_tool_schemas(client):
     assert props["timeout"]["maximum"] == 7200
     focus_items = next(v["items"] for v in props["focus_areas"]["anyOf"] if v.get("type") == "array")
     assert set(focus_items["enum"]) == {"logic", "security", "performance", "architecture", "syntax"}
+    # The agent writes the questions, so the schema it reads has to say what a question is.
+    quiz = next(v["items"] for v in props["quizzes"]["anyOf"] if v.get("type") == "array")
+    assert set(quiz["required"]) == {"question", "options", "answer", "explanation"}
+    assert quiz["properties"]["options"]["minItems"] == 2
+    assert all(quiz["properties"][k].get("description") for k in quiz["required"])
+    assert "you" in props["quizzes"]["description"].lower()
+    assert "quizzes" in tools["learning_session"].description
 
     search = _schema(tools["debug_search"])
     assert search["required"] == ["query"]
@@ -238,12 +264,20 @@ async def test_learning_session_completes_when_user_submits(client, project_dir,
 
     result = await client.call_tool(
         "learning_session",
-        {"project_directory": project_dir, "summary": "Fixed a crash in the parser", "timeout": 60},
+        {"project_directory": project_dir, "summary": "Fixed a crash in the parser", "quizzes": QUIZZES, "timeout": 60},
     )
     assert submit_errors == []
     assert not result.is_error
     assert result.data == {"status": "completed", "action": "HALT_GENERATION"}
     assert len(opened) == 1 and opened[0].startswith("http://127.0.0.1:")
+    # The save happens in a callback that only logs its errors, so check the file itself:
+    # the agent's questions, extra keys included, are what the session kept.
+    stored = SessionStorageManager(project_dir)
+    entries = stored.list_sessions()
+    assert len(entries) == 1
+    record = stored.load_session(entries[0].get("sid") or entries[0].get("session_id"))
+    assert [q["question"] for q in record["quizzes"]] == [q["question"] for q in QUIZZES]
+    assert record["quizzes"][0]["concept"] == "sentinel return values"
 
 
 @pytest.mark.timeout(120)
@@ -255,8 +289,47 @@ async def test_learning_session_without_browser_times_out_cleanly(client, projec
     """
     monkeypatch.setattr(webbrowser, "open", lambda *a, **k: False)
 
-    result = await client.call_tool("learning_session", {"project_directory": project_dir, "timeout": 60})
+    result = await client.call_tool(
+        "learning_session", {"project_directory": project_dir, "quizzes": QUIZZES, "timeout": 60}
+    )
     assert not result.is_error
     assert result.data["status"] == "timeout"
     assert result.data["action"] == "HALT_GENERATION"
     assert "timeout" in result.data["message"].lower()
+
+
+@pytest.mark.parametrize("quizzes", [None, []], ids=["omitted", "empty"])
+async def test_learning_session_without_questions_asks_the_agent_for_them(client, project_dir, monkeypatch, quizzes):
+    """No questions: open nothing, and tell the agent to write them (not a generic template)."""
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url, *a, **k: opened.append(url) or True)
+
+    args = {"project_directory": project_dir, "summary": "Added rate limiting to login", "timeout": 60}
+    if quizzes is not None:
+        args["quizzes"] = quizzes
+    result = await client.call_tool("learning_session", args)
+
+    assert not result.is_error
+    assert opened == []
+    assert result.data["status"] == "needs_quizzes"
+    # Not a halt: the agent has to keep going and call again with questions.
+    assert "action" not in result.data
+    assert "quizzes" in result.data["message"]
+    assert not (Path(project_dir) / ".mcp-sidecar" / "sessions" / "index.json").exists()
+
+
+@pytest.mark.parametrize(
+    "quiz, error",
+    [
+        ({k: v for k, v in QUIZZES[0].items() if k != "explanation"}, r"explanation"),
+        ({**QUIZZES[0], "options": ["only one"]}, r"options"),
+        ({**QUIZZES[0], "question": ""}, r"question"),
+    ],
+    ids=["no-explanation", "one-option", "empty-question"],
+)
+async def test_learning_session_rejects_a_malformed_question_before_opening(client, project_dir, monkeypatch, quiz, error):
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url, *a, **k: opened.append(url) or True)
+    with pytest.raises(ToolError, match=error):
+        await client.call_tool("learning_session", {"project_directory": project_dir, "quizzes": [quiz], "timeout": 60})
+    assert opened == []

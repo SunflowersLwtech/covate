@@ -68,11 +68,11 @@ Covate 采用 **open-core（开放核心）** 模式。本仓库的 MCP server *
 | `project_directory` | string | `"."` | 项目目录路径 |
 | `summary` | string | — | Agent 操作的结构化摘要 |
 | `reasoning` | object | null | 5-Why 推理（目标、触发、机制、替代方案、风险） |
-| `quizzes` | array | 自动生成 | 3 道测验题，包含选项、答案、解释 |
+| `quizzes` | array | — | 由 agent 针对这次改动写的题（通常 3 道）：`question`、`options`（2–6 个）、`answer`（选项原文、字母或从 0 起的序号）、`explanation`。不传就不开页面，并让 agent 先写题 |
 | `focus_areas` | array | `["logic"]` | 重点领域：logic、security、performance、architecture、syntax |
 | `timeout` | int | 600 | 超时时间（秒，60-7200） |
 
-**返回**: `{"status": "completed", "action": "HALT_GENERATION"}`
+**返回**: `{"status": "completed", "action": "HALT_GENERATION"}`；没传题时返回 `{"status": "needs_quizzes", "message": ...}`
 
 </details>
 

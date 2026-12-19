@@ -73,7 +73,8 @@ def test_picks_are_matched_by_question_index_not_position():
 
 
 def test_bare_list_answers_and_built_in_quiz_labels():
-    # The built-in quizzes label their options and answer with a letter; older
+    # Earlier versions' built-in quizzes (still in stored sessions) label their options and
+    # answer with a letter; older
     # records stored the picks as a bare list in question order.
     quizzes = [
         {"question": "Purpose?", "options": ["A) Performance", "B) Bug fix"], "answer": "B"},
