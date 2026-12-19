@@ -14,8 +14,9 @@
 //
 // Repository facts (src/covate/…):
 //   4 MCP tools                  README.md "Available Tools"
-//   3 quiz questions per session src/covate/server.py _generate_default_quizzes
-//   7 change-type templates      src/covate/server.py quiz_templates
+//   questions written by agent   src/covate/server.py learning_session (Quiz, NEEDS_QUIZZES)
+//   usually 3 per session        src/covate/server.py learning_session quizzes "(usually 3)"
+//   2–6 options per question     src/covate/server.py Quiz.options (min 2, max 6)
 //   5 focus areas                src/covate/server.py learning_session focus_areas
 //   10 term domains              src/covate/storage/terms_index.py
 //   timeout 600s (60–7200)       src/covate/server.py:281 Field(ge=60, le=7200)

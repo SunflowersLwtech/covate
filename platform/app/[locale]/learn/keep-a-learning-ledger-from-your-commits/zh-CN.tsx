@@ -11,6 +11,9 @@ export const TITLE = "如何从你的提交中记一份学习台账";
 export const DESCRIPTION =
   "学习台账是一份持续更新的记录，写下每次编码会话真正教会了你什么——改了什么、为什么改、被测验了什么、哪些地方总是出错。记它最省事的办法，是从你的提交中自动生成，而不是手写笔记。";
 
+// Same as COMMAND in ./page.tsx: the uvx line is too long for a 390px phone without break-words.
+const COMMAND = "font-mono text-xs break-words";
+
 const APPROACHES = [
   {
     n: "01",
@@ -50,7 +53,7 @@ const FAQ = [
   },
   {
     q: "具体来说，Covate 的台账是怎么工作的？",
-    a: "两半，都免费。本地这一半：以 MIT 许可开源的 MCP 服务器接入你的 AI 编程助手（Claude、Cursor、Copilot 等），提供一个 learning_session 工具，根据你最近的代码改动生成会暂停后续生成的交互式测验——不需要账号。云端这一半：在 covate.org/dashboard 用 GitHub 登录，显示你的同步令牌，然后在一个项目里运行 COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN=<token> python -m covate.platform_sync，把本地会话推上去。随后台账会展示每一次同步过来的会话及其得分、各项总计、你的累计正确率，以及你答得最差的主题。同步令牌可以随时查看或轮换。",
+    a: "两半，都免费。本地这一半：以 MIT 许可开源的 MCP 服务器接入你的 AI 编程助手（Claude、Cursor、Copilot 等），提供一个 learning_session 工具，根据你最近的代码改动生成会暂停后续生成的交互式测验——不需要账号。云端这一半：在 covate.org/dashboard 用 GitHub 登录，显示你的同步令牌，然后在一个项目里运行 covate sync，它问令牌时粘贴这个令牌，把本地会话推上去。随后台账会展示每一次同步过来的会话及其得分、各项总计、你的累计正确率，以及你答得最差的主题。同步令牌可以随时查看或轮换。",
   },
   {
     q: "学习台账要花钱吗？",
@@ -118,7 +121,7 @@ export async function Article() {
         <section id="join" className="rounded-2xl border border-accent/40 bg-accent/[0.06] p-6 sm:p-8">
           <h2 className="text-2xl font-semibold tracking-tight text-primary">一份自动写成的台账——用 Covate</h2>
           <p className="mt-4 text-secondary">
-            Covate 就是现成的第 3 级做法。开源的 MCP 工具在本地与你的 AI 编程助手（Claude、Cursor、Copilot 等）一起运行，用它的 <code className="font-mono text-xs">learning_session</code> 工具把你真实的代码改动变成简短、有针对性的测验，并用 <code className="font-mono text-xs">debug_search</code> 保留项目级的调试记忆——不需要账号。在 covate.org 用 GitHub 登录，在仪表盘里显示你的同步令牌，然后在一个项目里运行 <code className="font-mono text-xs">python -m covate.platform_sync</code>，把会话推进免费的
+            Covate 就是现成的第 3 级做法。开源的 MCP 工具在本地与你的 AI 编程助手（Claude、Cursor、Copilot 等）一起运行，用它的 <code className="font-mono text-xs">learning_session</code> 工具把你真实的代码改动变成简短、有针对性的测验，并用 <code className="font-mono text-xs">debug_search</code> 保留项目级的调试记忆——不需要账号。在 covate.org 用 GitHub 登录，在仪表盘里显示你的同步令牌，然后在一个你做过测验的项目里运行 <code className={COMMAND}>covate sync</code>，它问令牌时粘贴这个令牌（用 Claude Code 插件，或任何装了 uv 的地方：<code className={COMMAND}>uvx --from git+https://github.com/SunflowersLwtech/covate covate sync</code>），把会话推进免费的
             <a href={SITE + "/dashboard"} className="text-accent underline underline-offset-4 hover:text-accent-soft">
               学习台账
             </a>

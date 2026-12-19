@@ -11,6 +11,9 @@ export const TITLE = "如何借助 MCP 学习工具上手一个代码仓库";
 export const DESCRIPTION =
   "在 AI 承担大部分编写工作的情况下上手新项目是危险的，除非有东西在衡量你是否真的在形成理解。本文介绍如何把常规的上手方法与一个 MCP 学习伴侣结合起来，让它就你自己的改动向你提问——并坦诚列出它做不到的事。";
 
+// Same as COMMAND in ./page.tsx: the uvx line is too long for a 390px phone without break-words.
+const COMMAND = "font-mono text-xs break-words";
+
 const STEPS = [
   {
     n: "01",
@@ -40,7 +43,15 @@ const STEPS = [
   {
     n: "06",
     title: "同步台账，看着趋势走",
-    body: "在 covate.org/dashboard 用 GitHub 登录，取出你的同步令牌，然后在项目里运行 COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN=<token> python -m covate.platform_sync。台账会显示每一次同步过来的会话及其分数、你的累计正确率，以及你答得最差的主题——上手进度变成一条曲线，而不再是一种感觉。",
+    body: (
+      <>
+        在 covate.org/dashboard 用 GitHub 登录，取出你的同步令牌，然后在一个你做过测验的项目里运行{" "}
+        <code className={COMMAND}>covate sync</code>，它问令牌时粘贴这个令牌。用 Claude Code
+        插件，或任何装了 uv 的地方，这条命令是{" "}
+        <code className={COMMAND}>uvx --from git+https://github.com/SunflowersLwtech/covate covate sync</code>
+        。台账会显示每一次同步过来的会话及其分数、你的累计正确率，以及你答得最差的主题——上手进度变成一条曲线，而不再是一种感觉。
+      </>
+    ),
   },
 ] as const;
 
@@ -55,7 +66,7 @@ const FAQ = [
   },
   {
     q: "用它需要账号吗？",
-    a: "不需要——MCP 服务器在本地运行，不需要账号，也不绑定任何身份，照样能完整工作。covate.org 上的云端学习台账是在此之上的可选项：用 GitHub 登录（设备码流程），在仪表盘里取出一个同步令牌，再用 python -m covate.platform_sync 把会话推上去，就能跨项目、跨时间追踪正确率和薄弱主题。",
+    a: "不需要——MCP 服务器在本地运行，不需要账号，也不绑定任何身份，照样能完整工作。covate.org 上的云端学习台账是在此之上的可选项：用 GitHub 登录（设备码流程），在仪表盘里取出一个同步令牌，再用 covate sync 把会话推上去，就能跨项目、跨时间追踪正确率和薄弱主题。",
   },
   {
     q: "它做不到什么？",

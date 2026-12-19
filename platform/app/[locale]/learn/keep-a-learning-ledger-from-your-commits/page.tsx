@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { GITHUB, SITE } from "../../../lib/site";
+import { DECEMBER_CONTENT_UPDATED } from "../../../lib/content-dates";
 import { Evidence } from "../../../_geo/Evidence";
 import { SignInCta } from "../../../_components/SignInCta";
 import { NAV, SiteHeader } from "../../../_components/SiteHeader";
@@ -12,6 +13,10 @@ import * as zh from "./zh-CN";
 
 const PATH = "/learn/keep-a-learning-ledger-from-your-commits";
 const URL = SITE + PATH;
+
+// A command in running text. break-words: the uvx line holds a 46-character address that
+// does not fit on one line of a 390px phone, and without it the text runs past the card.
+const COMMAND = "font-mono text-xs break-words";
 
 const TITLE = "How to Keep a Learning Ledger From Your Commits";
 const DESCRIPTION =
@@ -83,7 +88,7 @@ const FAQ = [
   },
   {
     q: "How does Covate's ledger work, concretely?",
-    a: "Two halves, both free. Locally: the MIT-licensed MCP server plugs into your AI coding assistant (Claude, Cursor, Copilot and others) and exposes a learning_session tool that generates blocking, interactive quizzes from your recent code changes — no account required. In the cloud: sign in with GitHub at covate.org/dashboard, reveal your sync token, and run COVATE_SYNC_URL=https://covate.org COVATE_SYNC_TOKEN=<token> python -m covate.platform_sync from a project to push local sessions up. The ledger then shows each synced session with its score, totals, your running accuracy, and the topics you answer worst. You can reveal or rotate the sync token at any time.",
+    a: "Two halves, both free. Locally: the MIT-licensed MCP server plugs into your AI coding assistant (Claude, Cursor, Copilot and others) and exposes a learning_session tool that generates blocking, interactive quizzes from your recent code changes — no account required. In the cloud: sign in with GitHub at covate.org/dashboard, reveal your sync token, then run covate sync from a project and paste the token when it asks to push local sessions up. The ledger then shows each synced session with its score, totals, your running accuracy, and the topics you answer worst. You can reveal or rotate the sync token at any time.",
   },
   {
     q: "Does the learning ledger cost anything?",
@@ -104,7 +109,7 @@ const ld = [
     description: DESCRIPTION,
     inLanguage: "en",
     datePublished: "2026-08-16",
-    dateModified: "2026-08-27",
+    dateModified: DECEMBER_CONTENT_UPDATED,
     mainEntityOfPage: { "@type": "WebPage", "@id": URL },
     author: { "@id": SITE + "#organization" },
     publisher: { "@id": SITE + "#organization" },
@@ -221,8 +226,10 @@ async function ArticleEn() {
             quizzes with its <code className="font-mono text-xs">learning_session</code> tool, and keeps
             project-level debug memory with <code className="font-mono text-xs">debug_search</code> — no account
             required. Sign in with GitHub at covate.org, reveal your sync token in the dashboard, and run{" "}
-            <code className="font-mono text-xs">python -m covate.platform_sync</code> from a project to push
-            sessions into the free{" "}
+            <code className={COMMAND}>covate sync</code> from a project, pasting the token when it asks (with the Claude
+            Code plugin, or anywhere uv is installed:{" "}
+            <code className={COMMAND}>uvx --from git+https://github.com/SunflowersLwtech/covate covate sync</code>), to
+            push sessions into the free{" "}
             <a href={SITE + "/dashboard"} className="text-accent underline underline-offset-4 hover:text-accent-soft">
               learning ledger
             </a>{" "}

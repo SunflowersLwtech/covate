@@ -33,10 +33,16 @@ requires the other.
    (Claude, Cursor, Copilot and similar). It reads your recent code changes and quizzes you on
    them. No account, no network dependency, no data leaving the machine.
 2. **The learning ledger** at ${SITE}/dashboard is opt-in. You sign in with GitHub (device
-   flow), reveal a sync token in the dashboard's "Sync token" section, then push your local
-   sessions up from a project directory:
+   flow), reveal a sync token in the dashboard's "Sync token" section, then, in a project you
+   have taken a quiz in, run \`covate sync\` with whichever copy of Covate you installed:
 
-   \`COVATE_SYNC_URL=${SITE} COVATE_SYNC_TOKEN=<token> python -m covate.platform_sync\`
+   \`uvx --from git+${GITHUB} covate sync\` (the Claude Code plugin, or anywhere uv is installed)
+   \`~/covate/covate/bin/covate sync\` (the one-line installer's copy; on Windows
+   \`%USERPROFILE%\\covate\\covate\\Scripts\\covate.exe sync\`)
+
+   It asks for the token without showing it (or reads \`COVATE_SYNC_TOKEN\`), sends that
+   project's sessions to ${SITE} unless told otherwise (\`--url\` or \`COVATE_SYNC_URL\`), and
+   stores nothing. In a folder with no saved quiz yet it sends nothing and says how to get one.
 
    The ledger then shows each synced session with its score, running totals and accuracy, and
    the topics you answer worst. The token can be revealed or rotated in the dashboard at any

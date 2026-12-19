@@ -87,7 +87,7 @@
     },
     "session": {
       "q": "How long does one learning session take?",
-      "a": "A session defaults to 3 questions with 4 options each, generated from 7 change-type templates and aimed at 5 focus areas — logic, security, performance, architecture and syntax. The default cap is 10 minutes, configurable from 1 minute to 2 hours."
+      "a": "Your coding agent writes the questions: usually 3 per session, each about the change it just made, with 2 to 6 options, aimed at 5 focus areas — logic, security, performance, architecture and syntax. The default cap is 10 minutes, configurable from 1 minute to 2 hours."
     },
     "where": {
       "q": "Where do the sessions end up?",
