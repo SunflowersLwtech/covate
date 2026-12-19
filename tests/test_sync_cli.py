@@ -10,6 +10,7 @@ import os
 import socket
 import subprocess
 import sys
+import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +21,19 @@ from covate import platform_sync
 from covate.storage import SessionStorageManager
 
 TOKEN = "tok-3f9c1a7e5b"
+
+
+class StubServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer without the host-name lookup in server_bind.
+
+    HTTPServer.server_bind calls socket.getfqdn("127.0.0.1"), a reverse DNS query; on a
+    macOS CI runner the first one took longer than the 30-second test timeout. The stub
+    never uses the name.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class Ledger:
@@ -45,7 +59,7 @@ class Ledger:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = StubServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
