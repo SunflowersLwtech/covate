@@ -65,6 +65,17 @@ test("without the marker, a path no page of ours has is still /404, as the page 
   }
 });
 
+test("the marker is looked up when the tracker sends, not when the filter installs", () => {
+  // The order on the client-built not-found page: UmamiTag's module (and so the
+  // filter) loads before the page renders its marker, and the first view is sent after.
+  const page = { notFound: false };
+  const send = hook(page);
+  page.notFound = true;
+  const sent = send("event", { url: `${SITE}/someone-hunter2`, title: "Not found", referrer: "" });
+  assert.equal(sent?.url, `${SITE}/404`);
+  assert.equal(sent?.title, "404");
+});
+
 test("real pages keep their path, query, fragment and title, and another site's referrer is left alone", () => {
   for (const path of ["/", "/learn", "/learn/what-is-vibe-coding#why", "/dashboard?error=denied", "/privacy/ms", "/terms?utm_source=x"]) {
     const out = hook()("event", { url: `${SITE}${path}`, title: "Page", referrer: "https://www.google.com/Search/Some%20Thing?q=covate" })!;
@@ -107,6 +118,7 @@ test("UmamiTag installs the filter when its module loads, then renders the tag t
   const script = tag.slice(tag.indexOf("<Script", componentAt), tag.indexOf("/>", componentAt));
   assert.ok(script.includes('src="https://fluentdojo.com/umami/script.js"'), "no Umami tag in UmamiTag");
   assert.ok(script.includes("data-before-send={UMAMI_BEFORE_SEND}"), "without data-before-send a pasted path reaches Umami");
+  assert.ok(script.includes('strategy="afterInteractive"'), "the tracker must load after hydration: beforeInteractive runs it before this module installs the filter");
   assert.ok(script.includes('data-domains="covate.org,www.covate.org"'), "the runtime host gate must stay on the tag");
   assert.ok(!script.includes("data-exclude-search") && !script.includes("data-exclude-hash"), "/privacy says the query and fragment are kept: change both together");
 });
