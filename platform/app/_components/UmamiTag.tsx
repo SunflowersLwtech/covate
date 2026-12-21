@@ -22,6 +22,10 @@ if (typeof window !== "undefined") {
 export function UmamiTag() {
   return (
     <Script
+      // After hydration, i.e. after this module installed the filter. With
+      // beforeInteractive Next runs the tracker before hydration starts, and
+      // the first view goes out with no hook to filter it.
+      strategy="afterInteractive"
       defer
       src="https://fluentdojo.com/umami/script.js"
       data-website-id="18334797-f828-4567-9415-c3af0b5325c0"
