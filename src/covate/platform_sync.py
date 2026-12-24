@@ -43,7 +43,11 @@ from typing import Any
 from .storage.session_storage import SessionStorageManager
 
 
-_LABELLED = re.compile(r"^([A-Za-z])\s*[).:]\s+")
+# White space as JavaScript's trim() and \s see it: the quiz page and the ledger resolve answers
+# in JavaScript. Python's str.strip() and \s differ (they keep U+FEFF and take U+001C-U+001F and
+# U+0085), so the same answer could name an option on one side and none on the other.
+_SPACE = "\t\n\v\f\r \u00a0\u1680" + "".join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000\ufeff"
+_LABELLED = re.compile(f"^([A-Za-z])[{_SPACE}]*[).:][{_SPACE}]+")
 
 DEFAULT_SYNC_URL = "https://covate.org"
 # The most recent sessions one run sends per project.
@@ -100,14 +104,14 @@ def _option_index(value: Any, options: list[Any]) -> int | None:
         return in_range(value)
     if not isinstance(value, str):
         return None
-    text = value.strip()
-    texts = [str(o).strip() for o in options]
+    text = value.strip(_SPACE)
+    texts = [str(o).strip(_SPACE) for o in options]
     if text in texts:
         return texts.index(text)
     lowered = [t.lower() for t in texts]
     if text.lower() in lowered:
         return lowered.index(text.lower())
-    if len(text) == 1 and "A" <= text.upper() <= "Z":
+    if len(text) == 1 and text.isascii() and text.isalpha():
         return in_range(ord(text.upper()) - ord("A"))
     if text.isascii() and text.isdigit():
         return in_range(int(text))
@@ -234,13 +238,11 @@ def _sync_project(project_directory: str, url: str, token: str, limit: int = SES
     the summary then counts the sessions it did not try as "not_sent".
     """
     storage = SessionStorageManager(project_directory)
-    entries = storage.list_sessions(limit=limit)
+    entries = _on_disk(storage, limit)
     synced = failed = 0
     errors: list[str] = []
     for position, entry in enumerate(entries):
-        session_id = entry.get("sid") or entry.get("session_id")
-        if not session_id:
-            continue
+        session_id = entry["session_id"]
         record = storage.load_session(session_id)
         if not record:
             continue
@@ -257,6 +259,19 @@ def _sync_project(project_directory: str, url: str, token: str, limit: int = SES
                 summary["not_sent"] = not_sent
             return summary, True
     return {"synced": synced, "failed": failed, "errors": errors[:5]}, False
+
+
+def _on_disk(storage: SessionStorageManager, limit: int) -> list[dict[str, Any]]:
+    """The project's most recent `limit` index entries whose session file is still there.
+
+    Deleting a session file by hand leaves its index entry behind; such entries are neither
+    sent nor counted as not sent.
+    """
+    return [
+        entry
+        for entry in storage.list_sessions(limit=limit)
+        if entry["session_id"] and entry["filename"] and (storage.storage_dir / entry["filename"]).is_file()
+    ]
 
 
 def has_sessions(project_directory: str) -> bool:
@@ -328,9 +343,10 @@ def cli(argv: list[str]) -> int:
             )
         return 0
 
-    # Also before the token: an index can be there and list nothing (every session deleted),
-    # and a run that stops early has to count the sessions in the projects it never reached.
-    listed = {p: len(SessionStorageManager(p).list_sessions(limit=SESSION_LIMIT)) for p in with_sessions}
+    # Also before the token: an index can be there with nothing to send (every session deleted,
+    # or the files of the ones it lists gone), and a run that stops early has to count the
+    # sessions in the projects it never reached.
+    listed = {p: len(_on_disk(SessionStorageManager(p), SESSION_LIMIT)) for p in with_sessions}
     to_send = [p for p in with_sessions if listed[p]]
     nothing_to_send = [p for p in with_sessions if not listed[p]]
     if not to_send:
@@ -360,7 +376,7 @@ def cli(argv: list[str]) -> int:
         total["failed"] += result["failed"]
         total["errors"].extend(result["errors"])
         if not result["synced"] + result["failed"]:
-            nothing_to_send.append(project)  # listed, but none of its session files was there
+            nothing_to_send.append(project)  # none of its session files could be read
         if stopped:
             # Same token, same answer for every other project: do not try them, but count them.
             not_sent = result.get("not_sent", 0) + sum(listed[p] for p in to_send[position + 1:])
