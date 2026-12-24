@@ -202,19 +202,44 @@ def test_an_empty_index_next_to_a_full_one_is_named(tmp_path, ledger):
     assert run.stdout.count(f"No quiz sessions to send in {empty}.") == 1
 
 
-def test_an_index_whose_session_files_are_gone_says_so(tmp_path, ledger):
-    stub = ledger(200)
-    project = make_project(tmp_path)
-    save_sessions(project, 1)
+def delete_session_file(project: str, session_id: str) -> None:
+    """Delete a session's file by hand: its index entry stays behind."""
     storage = SessionStorageManager(project)
-    (entry,) = storage.list_sessions()
+    (entry,) = [e for e in storage.list_sessions(limit=1000) if e["session_id"] == session_id]
     (storage.storage_dir / entry["filename"]).unlink()
 
-    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+def test_an_index_whose_session_files_are_gone_says_so_and_asks_for_nothing(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    (session_id,) = save_sessions(project, 1)
+    delete_session_file(project, session_id)
+
+    # No token anywhere: had it asked for one first, this would be exit 2 "No sync token".
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url}, stdin="")
 
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == f"No quiz sessions to send in {project}."
     assert stub.requests == []
+    as_json = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url}, stdin="")
+    assert json.loads(as_json.stdout) == {"synced": 0, "failed": 0, "errors": [], "skipped": "no sessions"}
+
+
+def test_a_project_whose_session_files_cannot_be_read_says_so(tmp_path, ledger):
+    stub = ledger(200)
+    full = make_project(tmp_path, "one")
+    broken = make_project(tmp_path, "two")
+    ids = save_sessions(full, 1)
+    save_sessions(broken, 1)
+    storage = SessionStorageManager(broken)
+    (entry,) = storage.list_sessions()
+    (storage.storage_dir / entry["filename"]).write_text("{not json", encoding="utf-8")
+
+    run = run_sync(full, broken, cwd=str(tmp_path), env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert [r["body"]["client_id"] for r in stub.requests] == ids
+    assert run.stdout.count(f"No quiz sessions to send in {broken}.") == 1
 
 
 def test_no_token_exits_2_and_points_at_the_dashboard(tmp_path, ledger):
@@ -269,6 +294,106 @@ def test_a_refused_token_in_the_first_project_is_not_tried_on_the_second(tmp_pat
     result = json.loads(as_json.stdout)
     # The other session in the first project and all 51 in the second.
     assert (result["synced"], result["failed"], result["not_sent"]) == (0, 1, 52)
+
+
+def test_a_stop_counts_only_the_sessions_whose_files_are_there(tmp_path, ledger):
+    stub = ledger(403)
+    first = make_project(tmp_path, "a")
+    gone = make_project(tmp_path, "g")
+    last = make_project(tmp_path, "c")
+    first_ids = save_sessions(first, 3)
+    delete_session_file(first, first_ids[0])  # the oldest, so not the one tried first
+    for session_id in save_sessions(gone, 1):
+        delete_session_file(gone, session_id)
+    save_sessions(last, 3)
+
+    run = run_sync("--json", first, gone, last, cwd=str(tmp_path), env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 1
+    assert len(stub.requests) == 1
+    result = json.loads(run.stdout)
+    # One more in the first project and the three in the last; the two deleted files are not counted.
+    assert (result["synced"], result["failed"], result["not_sent"]) == (0, 1, 4)
+
+
+def test_a_stop_after_an_emptied_project_counts_the_projects_after_the_stop(tmp_path, ledger):
+    stub = ledger(403)
+    emptied = make_project(tmp_path, "e")
+    first = make_project(tmp_path, "a")
+    second = make_project(tmp_path, "b")
+    save_sessions(emptied, 1)
+    empty_the_index(emptied)
+    save_sessions(first, 2)
+    save_sessions(second, 3)
+
+    run = run_sync("--json", emptied, first, second, cwd=str(tmp_path), env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 1
+    assert len(stub.requests) == 1
+    result = json.loads(run.stdout)
+    # The other session in the first project and the three in the second: the emptied project,
+    # listed before them, has none.
+    assert (result["synced"], result["failed"], result["not_sent"]) == (0, 1, 4)
+
+
+def test_a_project_with_more_than_fifty_sessions_sends_them_all(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    ids = save_sessions(project, 51)  # more than list_sessions() returns by default
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == sorted(ids)
+    assert f"Sent 51 quiz sessions to {stub.url}" in run.stdout
+
+
+def test_the_python_m_form_sends_more_than_fifty_sessions(tmp_path, monkeypatch):
+    project = make_project(tmp_path)
+    ids = save_sessions(project, 51)
+    sent = []
+    monkeypatch.setattr(platform_sync, "_post", lambda url, token, body: sent.append(body["client_id"]) or (True, "{}"))
+
+    result = platform_sync.sync_all(project, "https://ledger.example", TOKEN)
+
+    assert result == {"synced": 51, "failed": 0, "errors": []}
+    assert sorted(sent) == sorted(ids)
+
+
+def test_a_project_whose_every_session_is_refused_is_not_called_empty(tmp_path, ledger):
+    stub = ledger(400)
+    project = make_project(tmp_path)
+    save_sessions(project, 2)
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 1
+    assert len(stub.requests) == 2
+    assert "2 sessions not sent" in run.stderr
+    assert "No quiz sessions to send" not in run.stdout + run.stderr
+
+
+def test_a_saved_answer_outside_a_to_z_does_not_stop_the_run(tmp_path, ledger):
+    """Sessions saved before learning_session checked answers can hold one like "ß"."""
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    storage = SessionStorageManager(project)
+    for session_id, answer in (("s_yes", "yes"), ("s_sharp", "ß"), ("s_no", "no")):
+        storage.save_session(
+            session_id=session_id,
+            session_data={"summary": session_id, "quizzes": [{"question": "Q?", "options": ["yes", "no"], "answer": answer, "explanation": "b"}]},
+            quiz_score=0,
+            answers=[{"question": 0, "answer": "A"}],
+        )
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert f"Sent 3 quiz sessions to {stub.url}" in run.stdout
+    sent = {r["body"]["client_id"]: r["body"]["answers"][0] for r in stub.requests}
+    assert sorted(sent) == ["s_no", "s_sharp", "s_yes"]
+    # Sent as written, with correctness unknown, like any answer that names no option.
+    assert (sent["s_sharp"]["correct_answer"], sent["s_sharp"]["is_correct"]) == ("ß", None)
 
 
 def test_an_unreachable_ledger_stops_the_run_at_the_first(tmp_path):

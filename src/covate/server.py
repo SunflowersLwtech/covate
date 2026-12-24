@@ -10,6 +10,7 @@ the user completes the learning card.
 import json
 import os
 import sys
+import unicodedata
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
@@ -136,8 +137,9 @@ class Quiz(BaseModel):
     @field_validator("question", "explanation")
     @classmethod
     def _not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("must not be only whitespace")
+        # Zero-width spaces and other format or control characters show nothing on the page.
+        if all(c.isspace() or unicodedata.category(c) in ("Cc", "Cf") for c in value):
+            raise ValueError("must not be only whitespace or invisible characters")
         return value
 
     @field_validator("answer", mode="before")

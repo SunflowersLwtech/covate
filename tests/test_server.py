@@ -352,15 +352,20 @@ def launches(monkeypatch):
         ({**QUIZZES[0], "options": ["only one"]}, r"options"),
         ({**QUIZZES[0], "question": ""}, r"question"),
         ({**QUIZZES[0], "question": "  \n\t"}, r"quizzes\.0\.question\b"),
+        # Nothing a reader can see: zero-width and other format characters.
+        ({**QUIZZES[0], "question": "\u200b"}, r"quizzes\.0\.question\b"),
+        ({**QUIZZES[0], "question": " \u200b\u2060 "}, r"quizzes\.0\.question\b"),
         ({**QUIZZES[0], "explanation": ""}, r"quizzes\.0\.explanation\b"),
         ({**QUIZZES[0], "explanation": " "}, r"quizzes\.0\.explanation\b"),
+        ({**QUIZZES[0], "explanation": "\ufeff"}, r"quizzes\.0\.explanation\b"),
         ({**QUIZZES[0], "options": [f"choice {n}" for n in range(7)], "answer": 0}, r"quizzes\.0\.options\b.*too_long"),
         # JSON true would otherwise be read as the integer 1: the second option.
         ({**QUIZZES[0], "answer": True}, r"quizzes\.0\.answer\b"),
     ],
     ids=[
-        "no-explanation", "one-option", "empty-question", "blank-question", "empty-explanation",
-        "blank-explanation", "seven-options", "boolean-answer",
+        "no-explanation", "one-option", "empty-question", "blank-question", "zero-width-question",
+        "invisible-question", "empty-explanation", "blank-explanation", "byte-order-mark-explanation",
+        "seven-options", "boolean-answer",
     ],
 )
 async def test_learning_session_rejects_a_malformed_question_before_opening(client, project_dir, launches, quiz, error):
@@ -391,17 +396,27 @@ async def test_learning_session_takes_six_options_and_ten_questions(client, proj
         (["A) Performance improvement", "B) Bug fix", "C) New feature"], "Bug fix"),
         (["To spread load", "To go faster", "No reason"], ""),
         (["To spread load", "To go faster", "No reason"], 7),
+        (["To spread load", "To go faster", "No reason"], "选项五"),
+        # Upper-cases to "SS": a letter outside A to Z, not a Python error.
+        (["To spread load", "To go faster", "No reason"], "ß"),
     ],
-    ids=["letter-past-the-last-option", "text-without-its-label", "empty", "index-past-the-last-option"],
+    ids=[
+        "letter-past-the-last-option", "text-without-its-label", "empty", "index-past-the-last-option",
+        "chinese-text", "sharp-s",
+    ],
 )
 async def test_learning_session_rejects_an_answer_that_names_no_option(client, project_dir, launches, options, answer):
     """Such a page marks every choice wrong and shows no right one, so the user scores 0.
 
-    The error says which question and what it said, so the agent can fix that one.
+    The error says which question and what it said, as it was written, and the letters and
+    indexes that question has, so the agent can fix that one.
     """
     quizzes = [QUIZZES[0], {**QUIZZES[1], "options": options, "answer": answer}]
-    said = re.escape(json.dumps(answer))
-    with pytest.raises(ToolError, match=rf"Question 2\b.*\banswer {said} names none of its 3 options"):
+    said = re.escape(json.dumps(answer, ensure_ascii=False))
+    with pytest.raises(
+        ToolError,
+        match=rf"Question 2\b.*\banswer {said} names none of its 3 options\. .*\(A to C\) or its 0-based index \(0 to 2\)",
+    ):
         await client.call_tool("learning_session", {"project_directory": project_dir, "quizzes": quizzes, "timeout": 60})
     assert launches == []
     assert not (Path(project_dir) / ".mcp-sidecar" / "sessions" / "index.json").exists()

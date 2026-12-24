@@ -19,6 +19,15 @@
     {"options": ["Performance improvement", "Bug fix", "New feature"], "value": "B) Bug fix", "index": 1, "why": "labelled answer, unlabelled options"},
     {"options": ["503", "400", "404"], "value": "503", "index": 0, "why": "numeric option text wins over reading it as an index"},
     {"options": ["1", "2", "3"], "value": "1", "index": 0, "why": "numeric option text wins over reading it as an index"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "\u00df", "index": null, "why": "a letter outside A to Z (upper-cases to SS)"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "\ufb01", "index": null, "why": "a ligature (upper-cases to FI)"},
+    {"options": ["SS", "To go faster", "No reason"], "value": "\u00df", "index": null, "why": "an option text matches only by its own case, not by upper-casing the answer"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "\ufeffB", "index": 1, "why": "a byte order mark is trimmed like a space"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "\ufeffTo go faster\ufeff", "index": 1, "why": "option text inside byte order marks"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "B)\ufeffx", "index": 1, "why": "a byte order mark after the label"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "\u001cB", "index": null, "why": "a control character is not trimmed"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "\u0085B", "index": null, "why": "a next-line control character is not trimmed"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "B)\u001fx", "index": null, "why": "a control character after the label is not a space"},
     {"options": [], "value": "A", "index": null, "why": "no options"}
   ]
 }
