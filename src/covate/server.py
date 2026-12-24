@@ -7,14 +7,17 @@ The core tool is `learning_session` which blocks the Agent until
 the user completes the learning card.
 """
 
+import json
 import os
 import sys
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
-from pydantic import BaseModel, ConfigDict, Field
+from fastmcp.exceptions import ToolError
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .debug import server_debug_log as debug_log
+from .platform_sync import _option_index
 from . import __version__
 
 # Server name
@@ -84,12 +87,24 @@ def _validate_reasoning(reasoning: dict[str, Any]) -> None:
 
 
 def _validate_quizzes(quizzes: list[dict[str, Any]]) -> None:
-    """Validate quiz structure."""
+    """Validate quiz structure, and that each answer names one of its options.
+
+    The quiz page marks every choice wrong and shows no right one when the answer names none
+    of them, so the user scores 0. Answers resolve by the rule the page and the ledger use.
+    """
     for i, quiz in enumerate(quizzes):
         required_keys = ["question", "options", "answer", "explanation"]
         for key in required_keys:
             if key not in quiz:
                 raise ValueError(f"Quiz {i} missing required key: {key}")
+        options = quiz["options"]
+        if _option_index(quiz["answer"], options) is None:
+            last = len(options) - 1
+            raise ToolError(
+                f"Question {i + 1}: the answer {json.dumps(quiz['answer'], ensure_ascii=False)} names none of its "
+                f"{len(options)} options. Write the option's exact text, its letter (A to {chr(ord('A') + last)}) "
+                f"or its 0-based index (0 to {last}). No quiz was opened."
+            )
 
 
 class Quiz(BaseModel):
@@ -117,6 +132,21 @@ class Quiz(BaseModel):
         min_length=1,
         description="Why that choice is right and the tempting one is wrong, pointing at the code.",
     )
+
+    @field_validator("question", "explanation")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be only whitespace")
+        return value
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def _not_a_boolean(cls, value: Any) -> Any:
+        # Left to the union, JSON true becomes the integer 1: the second option.
+        if isinstance(value, bool):
+            raise ValueError("must be the option's text, letter or index, not true or false")
+        return value
 
 
 NEEDS_QUIZZES = (

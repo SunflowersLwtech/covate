@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`covate@covate` no longer includes the MCP server; run `/plugin install covate-mcp@covate` to keep it.** The Claude Code plugin is now two: `covate` (the review skill and its two commands, no server) and `covate-mcp` (the MCP server). `covate` is the one in Anthropic's plugin directory, which refuses servers that run on the user's computer from organizations it has not verified; `covate-mcp` is in this repository's marketplace only. Updating an existing `covate@covate` install drops the server without a message, and the server's tools are now named under `plugin:covate-mcp:covate`, so permission rules saved for the old name need adding again.
 - Both plugins live under `plugins/` (the marketplace entries point there) and run one pinned commit of this repository with uvx instead of the plugin folder itself. The commands no longer pre-approve the shell. Each folder carries its own README (what runs, what is stored, what is sent) and license.
 
+### Fixed
+- **`learning_session` refuses a question whose answer names none of its options** (a letter past the last option, an index out of range, an empty string, the option's text without its "B) " label). The page used to open anyway, mark every choice wrong and show no right one, so the user scored 0. The error says which question and what its answer was; answers resolve by the same rule the quiz page and the ledger use. Also refused before the page opens: `true`/`false` as an answer (it was read as the second option) and a question or explanation that is only spaces.
+
 ## [1.2.0] - 2026-10-27
 
 ### Added

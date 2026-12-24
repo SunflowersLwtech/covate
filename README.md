@@ -126,7 +126,7 @@ tools are now named under `plugin:covate-mcp:covate`, so add any saved permissio
 | `project_directory` | string | `"."` | Project directory path |
 | `summary` | string | — | Structured summary of Agent's actions |
 | `reasoning` | object | null | 5-Why reasoning (goal, trigger, mechanism, alternatives, risks) |
-| `quizzes` | array | — | The questions, written by the agent about this change (usually 3): `question`, `options` (2–6), `answer` (option text, letter or 0-based index), `explanation`. Without them no quiz opens and the agent is asked to write them. |
+| `quizzes` | array | — | The questions, written by the agent about this change (usually 3, at most 10): `question`, `options` (2–6), `answer` (option text, letter or 0-based index), `explanation`. Without them no quiz opens and the agent is asked to write them; an answer that names none of its options is refused before the page opens. |
 | `focus_areas` | array | `["logic"]` | Focus areas: logic, security, performance, architecture, syntax |
 | `timeout` | int | 600 | Timeout in seconds (60-7200) |
 
