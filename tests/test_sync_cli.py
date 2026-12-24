@@ -225,6 +225,23 @@ def test_an_index_whose_session_files_are_gone_says_so_and_asks_for_nothing(tmp_
     assert json.loads(as_json.stdout) == {"synced": 0, "failed": 0, "errors": [], "skipped": "no sessions"}
 
 
+def test_a_project_whose_session_files_cannot_be_read_says_so(tmp_path, ledger):
+    stub = ledger(200)
+    full = make_project(tmp_path, "one")
+    broken = make_project(tmp_path, "two")
+    ids = save_sessions(full, 1)
+    save_sessions(broken, 1)
+    storage = SessionStorageManager(broken)
+    (entry,) = storage.list_sessions()
+    (storage.storage_dir / entry["filename"]).write_text("{not json", encoding="utf-8")
+
+    run = run_sync(full, broken, cwd=str(tmp_path), env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert [r["body"]["client_id"] for r in stub.requests] == ids
+    assert run.stdout.count(f"No quiz sessions to send in {broken}.") == 1
+
+
 def test_no_token_exits_2_and_points_at_the_dashboard(tmp_path, ledger):
     stub = ledger(200)
     project = make_project(tmp_path)
