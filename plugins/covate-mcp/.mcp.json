@@ -3,7 +3,7 @@
     "covate": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/SunflowersLwtech/covate@ca8ba63bc2b0d59ecac670a610655a07545457dd", "covate"]
+      "args": ["--from", "git+https://github.com/SunflowersLwtech/covate@1419e7f240b59fb1161d84990cb92bfc89b2e7ad", "covate"]
     }
   }
 }
