@@ -45,7 +45,9 @@ uvx --from git+https://github.com/SunflowersLwtech/covate covate sync   # Claude
 ```
 
 It asks for your sync token (reveal it on the dashboard) without showing it, sends that
-project's quiz sessions, and stores nothing; set `COVATE_SYNC_TOKEN` to skip the question.
+project's quiz sessions, and stores nothing; set `COVATE_SYNC_TOKEN` to skip the question. Set it too
+when an agent or a script runs `covate sync` for you: with no terminal it reads the token from stdin,
+and an input that stays open without sending a line keeps it waiting.
 (On Windows the installer's copy is `%USERPROFILE%\covate\covate\Scripts\covate.exe`.) Then review them in a
 browser:
 

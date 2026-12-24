@@ -46,6 +46,8 @@ from .storage.session_storage import SessionStorageManager
 _LABELLED = re.compile(r"^([A-Za-z])\s*[).:]\s+")
 
 DEFAULT_SYNC_URL = "https://covate.org"
+# The most recent sessions one run sends per project.
+SESSION_LIMIT = 200
 
 # Answers that will be the same for every other session in the run: no token or a refused
 # one, the token's hourly ceiling, a ledger that is not configured. Posting the rest would
@@ -205,7 +207,7 @@ def sync_all(
     project_directory: str,
     sync_url: str | None = None,
     sync_token: str | None = None,
-    limit: int = 200,
+    limit: int = SESSION_LIMIT,
 ) -> dict[str, Any]:
     """Sync all locally-stored sessions for a project to the platform.
 
@@ -225,7 +227,7 @@ def _status(error: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _sync_project(project_directory: str, url: str, token: str, limit: int = 200) -> tuple[dict[str, Any], bool]:
+def _sync_project(project_directory: str, url: str, token: str, limit: int = SESSION_LIMIT) -> tuple[dict[str, Any], bool]:
     """Post a project's stored sessions; the summary, and whether it stopped early.
 
     It stops at the first answer every later session would get too (see _STOP_STATUSES);
@@ -326,6 +328,21 @@ def cli(argv: list[str]) -> int:
             )
         return 0
 
+    # Also before the token: an index can be there and list nothing (every session deleted),
+    # and a run that stops early has to count the sessions in the projects it never reached.
+    listed = {p: len(SessionStorageManager(p).list_sessions(limit=SESSION_LIMIT)) for p in with_sessions}
+    to_send = [p for p in with_sessions if listed[p]]
+    nothing_to_send = [p for p in with_sessions if not listed[p]]
+    if not to_send:
+        if args.json:
+            print(json.dumps({"synced": 0, "failed": 0, "errors": [], "skipped": "no sessions"}, indent=2))
+        else:
+            for project in nothing_to_send:
+                print(f"No quiz sessions to send in {project}.")
+            for project in without:
+                print(f"(No quizzes saved in {project}.)")
+        return 0
+
     token = _read_token(url)
     if not token:
         print(
@@ -337,15 +354,18 @@ def cli(argv: list[str]) -> int:
 
     total: dict[str, Any] = {"synced": 0, "failed": 0, "errors": []}
     stopped = False
-    for project in with_sessions:
+    for position, project in enumerate(to_send):
         result, stopped = _sync_project(project, url, token)
         total["synced"] += result["synced"]
         total["failed"] += result["failed"]
         total["errors"].extend(result["errors"])
-        if "not_sent" in result:
-            total["not_sent"] = total.get("not_sent", 0) + result["not_sent"]
+        if not result["synced"] + result["failed"]:
+            nothing_to_send.append(project)  # listed, but none of its session files was there
         if stopped:
-            # Same token, same answer for every other project: do not try them.
+            # Same token, same answer for every other project: do not try them, but count them.
+            not_sent = result.get("not_sent", 0) + sum(listed[p] for p in to_send[position + 1:])
+            if not_sent:
+                total["not_sent"] = not_sent
             break
     total["errors"] = total["errors"][:5]
 
@@ -360,6 +380,8 @@ def cli(argv: list[str]) -> int:
                 print(f"  {line}", file=sys.stderr)
         if stopped:
             print("Stopped there: nothing else was sent.", file=sys.stderr)
+        for project in nothing_to_send:
+            print(f"No quiz sessions to send in {project}.")
         for project in without:
             print(f"(No quizzes saved in {project}.)")
     return 0 if total["failed"] == 0 else 1
