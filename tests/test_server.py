@@ -4,6 +4,8 @@ No network beyond the loopback web UI that learning_session itself starts, and n
 subprocess: the server runs inside the test through fastmcp's in-memory transport.
 """
 
+import json
+import re
 import threading
 from pathlib import Path
 import time
@@ -14,13 +16,15 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
+import covate.web
 from covate import __version__
-from covate.server import SERVER_NAME
+from covate.server import SERVER_NAME, _validate_quizzes
 from covate.storage import DebugRetrieval, SessionStorageManager
 
 EXPECTED_TOOLS = {"learning_session", "debug_search", "debug_record", "term_get"}
 EXPECTED_PROMPTS = {"agent_guidelines", "quiz_template"}
 SUBMIT_DEADLINE_S = 20
+ANSWER_CASES = json.loads((Path(__file__).parent / "fixtures" / "answer_cases.json").read_text(encoding="utf-8"))["cases"]
 
 # What an agent following the tool's schema writes: questions about this change. The
 # extra "concept" key is one an agent may add; the schema lets it through.
@@ -84,9 +88,15 @@ async def test_tool_schemas(client):
     focus_items = next(v["items"] for v in props["focus_areas"]["anyOf"] if v.get("type") == "array")
     assert set(focus_items["enum"]) == {"logic", "security", "performance", "architecture", "syntax"}
     # The agent writes the questions, so the schema it reads has to say what a question is.
-    quiz = next(v["items"] for v in props["quizzes"]["anyOf"] if v.get("type") == "array")
+    quizzes = next(v for v in props["quizzes"]["anyOf"] if v.get("type") == "array")
+    assert quizzes["maxItems"] == 10
+    quiz = quizzes["items"]
     assert set(quiz["required"]) == {"question", "options", "answer", "explanation"}
     assert quiz["properties"]["options"]["minItems"] == 2
+    assert quiz["properties"]["options"]["maxItems"] == 6
+    # Blank text is refused either way; the schema is what tells the agent before it tries.
+    assert quiz["properties"]["question"]["minLength"] == 1
+    assert quiz["properties"]["explanation"]["minLength"] == 1
     assert all(quiz["properties"][k].get("description") for k in quiz["required"])
     assert "you" in props["quizzes"]["description"].lower()
     assert "quizzes" in tools["learning_session"].description
@@ -318,18 +328,93 @@ async def test_learning_session_without_questions_asks_the_agent_for_them(client
     assert not (Path(project_dir) / ".mcp-sidecar" / "sessions" / "index.json").exists()
 
 
+@pytest.fixture
+def launches(monkeypatch):
+    """Stand in for the quiz page: record each launch and return at once.
+
+    A rejected call never gets here. Without this, a call that should have been rejected
+    would open a real page and wait out its timeout instead of failing the assertion.
+    """
+    calls = []
+
+    async def record(**kwargs):
+        calls.append(kwargs)
+        return {}
+
+    monkeypatch.setattr(covate.web, "launch_learning_session_ui", record)
+    return calls
+
+
 @pytest.mark.parametrize(
     "quiz, error",
     [
         ({k: v for k, v in QUIZZES[0].items() if k != "explanation"}, r"explanation"),
         ({**QUIZZES[0], "options": ["only one"]}, r"options"),
         ({**QUIZZES[0], "question": ""}, r"question"),
+        ({**QUIZZES[0], "question": "  \n\t"}, r"quizzes\.0\.question\b"),
+        ({**QUIZZES[0], "explanation": ""}, r"quizzes\.0\.explanation\b"),
+        ({**QUIZZES[0], "explanation": " "}, r"quizzes\.0\.explanation\b"),
+        ({**QUIZZES[0], "options": [f"choice {n}" for n in range(7)], "answer": 0}, r"quizzes\.0\.options\b.*too_long"),
+        # JSON true would otherwise be read as the integer 1: the second option.
+        ({**QUIZZES[0], "answer": True}, r"quizzes\.0\.answer\b"),
     ],
-    ids=["no-explanation", "one-option", "empty-question"],
+    ids=[
+        "no-explanation", "one-option", "empty-question", "blank-question", "empty-explanation",
+        "blank-explanation", "seven-options", "boolean-answer",
+    ],
 )
-async def test_learning_session_rejects_a_malformed_question_before_opening(client, project_dir, monkeypatch, quiz, error):
-    opened = []
-    monkeypatch.setattr(webbrowser, "open", lambda url, *a, **k: opened.append(url) or True)
-    with pytest.raises(ToolError, match=error):
+async def test_learning_session_rejects_a_malformed_question_before_opening(client, project_dir, launches, quiz, error):
+    with pytest.raises(ToolError, match=f"(?s){error}"):
         await client.call_tool("learning_session", {"project_directory": project_dir, "quizzes": [quiz], "timeout": 60})
-    assert opened == []
+    assert launches == []
+
+
+async def test_learning_session_rejects_more_than_ten_questions(client, project_dir, launches):
+    quizzes = [{**QUIZZES[1], "question": f"Question {n}?"} for n in range(11)]
+    with pytest.raises(ToolError, match=r"(?s)\bquizzes\s.*too_long"):
+        await client.call_tool("learning_session", {"project_directory": project_dir, "quizzes": quizzes, "timeout": 60})
+    assert launches == []
+
+
+async def test_learning_session_takes_six_options_and_ten_questions(client, project_dir, launches):
+    quizzes = [{**QUIZZES[1], "options": [f"choice {k}" for k in range(6)], "answer": "F"}] * 10
+    result = await client.call_tool("learning_session", {"project_directory": project_dir, "quizzes": quizzes, "timeout": 60})
+    assert result.data["status"] == "completed"
+    (launch,) = launches
+    assert len(launch["quizzes"]) == 10
+
+
+@pytest.mark.parametrize(
+    "options, answer",
+    [
+        (["To spread load", "To go faster", "No reason"], "E"),
+        (["A) Performance improvement", "B) Bug fix", "C) New feature"], "Bug fix"),
+        (["To spread load", "To go faster", "No reason"], ""),
+        (["To spread load", "To go faster", "No reason"], 7),
+    ],
+    ids=["letter-past-the-last-option", "text-without-its-label", "empty", "index-past-the-last-option"],
+)
+async def test_learning_session_rejects_an_answer_that_names_no_option(client, project_dir, launches, options, answer):
+    """Such a page marks every choice wrong and shows no right one, so the user scores 0.
+
+    The error says which question and what it said, so the agent can fix that one.
+    """
+    quizzes = [QUIZZES[0], {**QUIZZES[1], "options": options, "answer": answer}]
+    said = re.escape(json.dumps(answer))
+    with pytest.raises(ToolError, match=rf"Question 2\b.*\banswer {said} names none of its 3 options"):
+        await client.call_tool("learning_session", {"project_directory": project_dir, "quizzes": quizzes, "timeout": 60})
+    assert launches == []
+    assert not (Path(project_dir) / ".mcp-sidecar" / "sessions" / "index.json").exists()
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in ANSWER_CASES if c["options"]], ids=lambda c: f"{c['why']}: {c['value']!r}"
+)
+def test_answer_check_follows_the_shared_rule(case):
+    # The page and the ledger resolve answers by this rule; refuse exactly what it cannot resolve.
+    quiz = {"question": "q", "options": case["options"], "answer": case["value"], "explanation": "e"}
+    if case["index"] is None:
+        with pytest.raises(ToolError, match=r"Question 1\b"):
+            _validate_quizzes([quiz])
+    else:
+        _validate_quizzes([quiz])
