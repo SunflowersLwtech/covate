@@ -199,7 +199,7 @@ def test_an_empty_index_next_to_a_full_one_is_named(tmp_path, ledger):
     assert run.returncode == 0, run.stderr
     assert sorted(r["body"]["client_id"] for r in stub.requests) == sorted(ids)
     assert f"Sent 2 quiz sessions to {stub.url}" in run.stdout
-    assert f"No quiz sessions to send in {empty}." in run.stdout
+    assert run.stdout.count(f"No quiz sessions to send in {empty}.") == 1
 
 
 def test_an_index_whose_session_files_are_gone_says_so(tmp_path, ledger):
@@ -253,7 +253,7 @@ def test_a_refused_token_in_the_first_project_is_not_tried_on_the_second(tmp_pat
     first = make_project(tmp_path, "one")
     second = make_project(tmp_path, "two")
     first_ids = save_sessions(first, 2)
-    save_sessions(second, 3)
+    save_sessions(second, 51)  # more than list_sessions() returns by default
     env = {"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN}
 
     run = run_sync(first, second, cwd=str(tmp_path), env_extra=env)
@@ -267,8 +267,8 @@ def test_a_refused_token_in_the_first_project_is_not_tried_on_the_second(tmp_pat
     as_json = run_sync("--json", first, second, cwd=str(tmp_path), env_extra=env)
     assert len(stub.requests) == 1
     result = json.loads(as_json.stdout)
-    # The other session in the first project and all three in the second.
-    assert (result["synced"], result["failed"], result["not_sent"]) == (0, 1, 4)
+    # The other session in the first project and all 51 in the second.
+    assert (result["synced"], result["failed"], result["not_sent"]) == (0, 1, 52)
 
 
 def test_an_unreachable_ledger_stops_the_run_at_the_first(tmp_path):
