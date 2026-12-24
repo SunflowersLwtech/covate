@@ -94,6 +94,9 @@ async def test_tool_schemas(client):
     assert set(quiz["required"]) == {"question", "options", "answer", "explanation"}
     assert quiz["properties"]["options"]["minItems"] == 2
     assert quiz["properties"]["options"]["maxItems"] == 6
+    # Blank text is refused either way; the schema is what tells the agent before it tries.
+    assert quiz["properties"]["question"]["minLength"] == 1
+    assert quiz["properties"]["explanation"]["minLength"] == 1
     assert all(quiz["properties"][k].get("description") for k in quiz["required"])
     assert "you" in props["quizzes"]["description"].lower()
     assert "quizzes" in tools["learning_session"].description
