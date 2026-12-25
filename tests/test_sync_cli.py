@@ -698,14 +698,15 @@ def giving_b_the_session_id(project: str, value) -> str:
 @pytest.mark.parametrize("index", ["intact", "cut"])
 @pytest.mark.parametrize(
     "value",
-    ["missing", None, "", 0, False, 7, ["session_b"], {}],
-    ids=["missing", "null", "empty", "zero", "false", "a-number", "a-list", "an-object"],
+    ["missing", None, "", " ", "\t\u3000", 0, False, 7, ["session_b"], {}],
+    ids=["missing", "null", "empty", "a-space", "only-spaces", "zero", "false", "a-number", "a-list", "an-object"],
 )
 def test_a_session_file_that_gives_no_session_id_as_text_is_counted_as_unreadable(tmp_path, ledger, index, value):
     """The ledger keeps a session by its id, as text (platform/app/api/ingest/route.ts).
 
     It answers 400 to one without it, and to 0 or false; a list, an object or a number it
-    turns into some other text, and ["session_b"] would overwrite session_b.
+    turns into some other text, and ["session_b"] would overwrite session_b. It keeps an id of
+    spaces only, but one per person: every file blanked that way would land on one session.
     """
     stub = ledger(200)
     project = make_project(tmp_path)
@@ -728,6 +729,28 @@ def test_a_session_file_that_gives_no_session_id_as_text_is_counted_as_unreadabl
     save_in_order(project, ["session_d"])
     written = json.loads((Path(project) / ".mcp-sidecar" / "sessions" / "index.json").read_text(encoding="utf-8"))
     b = "session_b" if index == "intact" else Path(b_file).stem
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a", b, "session_c", "session_d"]
+
+
+@pytest.mark.parametrize("index", ["intact", "cut"])
+def test_a_session_id_with_spaces_around_its_text_is_sent_and_listed_as_written(tmp_path, ledger, index):
+    """Only an id of spaces only is blanked: " session_b" is another id than session_b, and
+    taking its spaces off would overwrite session_b in the ledger."""
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b", "session_c"])
+    giving_b_the_session_id(project, " session_b\t")
+    if index == "cut":
+        cut_the_index(project)
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"synced": 3, "failed": 0, "errors": []}
+    assert [r["body"]["client_id"] for r in stub.requests] == ["session_c", " session_b\t", "session_a"]
+    save_in_order(project, ["session_d"])
+    written = json.loads((Path(project) / ".mcp-sidecar" / "sessions" / "index.json").read_text(encoding="utf-8"))
+    b = "session_b" if index == "intact" else " session_b\t"
     assert [entry["sid"] for entry in written["sessions"]] == ["session_a", b, "session_c", "session_d"]
 
 

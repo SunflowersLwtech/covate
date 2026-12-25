@@ -36,11 +36,14 @@ QUIZZES = [
 def main() -> int:
     project, picks = sys.argv[1], sys.argv[2].split(",")
     os.makedirs(project, exist_ok=True)
-    # Keep the MCP's global config out of the developer's own.
-    config_home = tempfile.mkdtemp(prefix="covate-e2e-config-")
-    os.environ["XDG_CONFIG_HOME"] = config_home
-    os.environ["APPDATA"] = config_home
+    # Keep the MCP's global config out of the developer's own, and remove it afterwards.
+    with tempfile.TemporaryDirectory(prefix="covate-e2e-config-") as config_home:
+        os.environ["XDG_CONFIG_HOME"] = config_home
+        os.environ["APPDATA"] = config_home
+        return record(project, picks)
 
+
+def record(project: str, picks: list[str]) -> int:
     import httpx
     from fastmcp import Client
 
