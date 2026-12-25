@@ -11,6 +11,7 @@ under <project_dir> exactly as it does for a real user. Prints {"session_id": ..
 import asyncio
 import json
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -35,6 +36,9 @@ QUIZZES = [
 
 def main() -> int:
     project, picks = sys.argv[1], sys.argv[2].split(",")
+    # The E2E test's timeout ends this with SIGTERM, which by default ends the process without
+    # leaving the `with` below; exiting through SystemExit removes the folder there too.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     os.makedirs(project, exist_ok=True)
     # Keep the MCP's global config out of the developer's own, and remove it afterwards.
     with tempfile.TemporaryDirectory(prefix="covate-e2e-config-") as config_home:

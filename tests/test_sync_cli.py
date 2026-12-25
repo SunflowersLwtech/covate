@@ -754,6 +754,51 @@ def test_a_session_id_with_spaces_around_its_text_is_sent_and_listed_as_written(
     assert [entry["sid"] for entry in written["sessions"]] == ["session_a", b, "session_c", "session_d"]
 
 
+def test_an_index_an_earlier_rebuild_wrote_with_an_id_of_spaces_only_is_used_as_written(tmp_path, ledger):
+    """1.3.3 and earlier rebuilt the index listing a file whose id is " " under " ".
+
+    That entry still names the session (_names_a_session): the index is used as written and
+    " " still loads, lists and deletes it. covate sync counts it as unreadable at _map_session,
+    as it does a file with no id, instead of leaving it out without a word.
+    """
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b", "session_c"])
+    b_file = giving_b_the_session_id(project, " ")
+    folder = Path(project) / ".mcp-sidecar" / "sessions"
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    (entry,) = [entry for entry in index["sessions"] if entry["sid"] == "session_b"]
+    entry["sid"] = " "
+    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    before = (folder / "index.json").read_bytes()
+    env = {"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN}
+
+    run = run_sync(cwd=project, env_extra=env)
+
+    assert "Traceback" not in run.stderr, run.stderr
+    assert run.returncode == 0, run.stderr
+    assert [r["body"]["client_id"] for r in stub.requests] == ["session_c", "session_a"]
+    assert run.stderr.count(f"Skipped 1 session in {project}: its file could not be read as a Covate quiz.") == 1
+    as_json = run_sync("--json", cwd=project, env_extra=env)
+    assert json.loads(as_json.stdout) == {"synced": 2, "failed": 0, "errors": [], "unreadable": 1}
+    assert (folder / "index.json").read_bytes() == before
+
+    storage = SessionStorageManager(project)
+    assert [e["session_id"] for e in storage.list_sessions()] == ["session_c", " ", "session_a"]
+    loaded = storage.load_session(" ")
+    assert isinstance(loaded, dict), loaded
+    assert loaded["summary"] == "退出时保存 session_b"
+
+    # The next save writes it back under " ", not under its file name (that would be a rebuild).
+    save_in_order(project, ["session_d"])
+    written = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a", " ", "session_c", "session_d"]
+    assert SessionStorageManager(project).delete_session(" ")
+    assert not (folder / b_file).exists()
+    written = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a", "session_c", "session_d"]
+
+
 def cut_the_index(project: str) -> Path:
     """Leave the session index the way a process killed while writing it did."""
     index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
