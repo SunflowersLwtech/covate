@@ -84,6 +84,17 @@ def test_a_record_not_in_the_shape_covate_writes_is_not_mapped(field, value):
     assert _map_session(record) is None
 
 
+@pytest.mark.parametrize("empty", ["missing", None, ""], ids=["missing", "null", "empty"])
+def test_a_record_without_a_session_id_is_not_mapped(empty):
+    # The ledger keeps a session by it and answers 400 to one without it (platform/app/api/ingest/route.ts).
+    record = json.loads(REAL_SESSION.read_text(encoding="utf-8"))
+    if empty == "missing":
+        del record["session_id"]
+    else:
+        record["session_id"] = empty
+    assert _map_session(record) is None
+
+
 @pytest.mark.parametrize("field", ["results", "metadata", "quizzes", "focus_areas", "project_directory"])
 @pytest.mark.parametrize("empty", ["missing", None, [], {}, ""])
 def test_a_missing_or_empty_field_is_read_as_empty(field, empty):

@@ -15,6 +15,18 @@ from .path_resolver import get_storage_path
 from .serializers import save_json_file, load_json_file
 from .project_meta import ProjectMetaManager
 
+_TOTALS = ("total_sessions", "total_quiz_score", "total_time_spent")
+
+
+def _is_number(value: Any) -> bool:
+    """Whether value is a number as covate writes one: not a bool, which JSON writes as true/false."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _number(value: Any) -> int | float:
+    """A score or time from the index, 0 if it is not a number (an index edited by hand)."""
+    return value if _is_number(value) else 0
+
 
 class SessionStorageManager:
     """
@@ -59,6 +71,13 @@ class SessionStorageManager:
             and isinstance(data.get("statistics"), dict)
             and all(self._names_a_session(entry) for entry in data["sessions"])
         ):
+            if not all(_is_number(data["statistics"].get(key)) for key in _TOTALS):
+                # A total missing or not a number (edited by hand or by another tool): every
+                # save adds to them and every delete takes from them, so the next one would
+                # stop part-way, after writing or deleting the session file. Counted again from
+                # the entries, in memory, as the rebuild below is: the next save writes them.
+                data["statistics"].update(self._totals(data["sessions"]))
+                debug_log(f"Recounted the totals in {self.index_file}: {data['statistics']}")
             return data
         if self.index_file.exists():
             # Cut short by a process killed mid-write, not an index at all, or listing a session
@@ -285,17 +304,22 @@ class SessionStorageManager:
         for i, entry in enumerate(self._index["sessions"]):
             entry_sid = self._get_entry_field(entry, "session_id", "sid")
             if entry_sid == session_id:
+                # What comes off the totals (support both key formats), worked out before the
+                # file is removed: a score or time that is not a number counts as 0.
+                quiz_score = _number(self._get_entry_field(entry, "quiz_score", "qs", 0))
+                time_spent = _number(self._get_entry_field(entry, "time_spent", "t", 0))
+
                 # Remove file
                 filename = self._get_entry_field(entry, "filename", "fn")
                 session_file = self.storage_dir / filename
                 if session_file.exists():
                     session_file.unlink()
 
-                # Update statistics (support both key formats)
+                # Update statistics
                 stats = self._index["statistics"]
                 stats["total_sessions"] -= 1
-                stats["total_quiz_score"] -= self._get_entry_field(entry, "quiz_score", "qs", 0)
-                stats["total_time_spent"] -= self._get_entry_field(entry, "time_spent", "t", 0)
+                stats["total_quiz_score"] -= quiz_score
+                stats["total_time_spent"] -= time_spent
 
                 # Remove from index
                 self._index["sessions"].pop(i)
@@ -424,7 +448,12 @@ class SessionStorageManager:
                     self._list_unreadable(new_index, session_file)
                     continue
 
-                session_id = data.get("session_id", session_file.stem)
+                session_id = data.get("session_id")
+                if not isinstance(session_id, str) or session_id == "":
+                    # Missing, null, empty or not text (edited by hand or by another tool):
+                    # listed by its file name, as an unreadable file is, so this index names
+                    # every session and is used as written next time instead of rebuilt.
+                    session_id = session_file.stem
                 results = data.get("results", {})
                 quiz_score = results.get("quiz_score", 0)
                 time_spent = results.get("time_spent", 0)
@@ -481,19 +510,16 @@ class SessionStorageManager:
         Returns:
             Updated statistics
         """
-        total_score = 0
-        total_time = 0
-
-        for entry in self._index["sessions"]:
-            total_score += self._get_entry_field(entry, "quiz_score", "qs", 0)
-            total_time += self._get_entry_field(entry, "time_spent", "t", 0)
-
-        self._index["statistics"] = {
-            "total_sessions": len(self._index["sessions"]),
-            "total_quiz_score": total_score,
-            "total_time_spent": total_time,
-        }
+        self._index["statistics"] = self._totals(self._index["sessions"])
 
         self._save_index()
         debug_log(f"Statistics recalculated: {self._index['statistics']}")
         return self._index["statistics"]
+
+    def _totals(self, sessions: list[dict[str, Any]]) -> dict[str, Any]:
+        """The totals of these index entries; a score or time that is not a number counts as 0."""
+        return {
+            "total_sessions": len(sessions),
+            "total_quiz_score": sum(_number(self._get_entry_field(entry, "quiz_score", "qs", 0)) for entry in sessions),
+            "total_time_spent": sum(_number(self._get_entry_field(entry, "time_spent", "t", 0)) for entry in sessions),
+        }
