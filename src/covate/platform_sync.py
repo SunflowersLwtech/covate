@@ -152,10 +152,16 @@ def _map_session(record: dict[str, Any]) -> dict[str, Any] | None:
     None when a field is not the type covate writes, as in a file edited by hand or written
     by another tool ("results" a list, say); covate sync counts that session as one it could
     not read. A field that is missing, null or empty is read as empty, except the session id:
-    the ledger keeps a session by it and refuses one without it (HTTP 400), so a record with
-    none is not mapped either.
+    the ledger keeps a session by it, as text, so a record whose id is missing, empty or not
+    text is not mapped either.
     """
-    if record.get("session_id") in (None, ""):
+    session_id = record.get("session_id")
+    if not isinstance(session_id, str) or session_id == "":
+        # The ledger refuses a falsy id the JavaScript way (null, "", 0, false: HTTP 400 on every
+        # sync) and turns any other into text: ["session_b"] becomes session_b and overwrites that
+        # session, {} becomes "[object Object]", a whole number past 2**53 loses its last digits
+        # (two sessions, one id), and the NaN Python reads from a file is not JSON at all. covate
+        # writes the id as text; a rebuilt index lists such a file by its file name instead.
         return None
     quizzes = record.get("quizzes") or []
     results = record.get("results") or {}
@@ -204,7 +210,7 @@ def _map_session(record: dict[str, Any]) -> dict[str, Any] | None:
         })
 
     return {
-        "client_id": record.get("session_id"),
+        "client_id": session_id,
         "project": os.path.basename(project_dir.rstrip("/\\")) or None,
         "change_summary": record.get("summary"),
         "started_at": _iso_timestamp(meta.get("created_at")),

@@ -639,6 +639,49 @@ def test_a_session_whose_entry_gives_a_score_or_time_that_is_not_a_number_can_be
     assert tuple(written["statistics"][key] for key in TOTALS) == totals_left
 
 
+def test_an_index_covate_wrote_after_removing_old_sessions_is_used_as_written(tmp_path):
+    """cleanup_old_sessions drops the oldest entries and leaves the totals as they were.
+
+    The totals then count more than the entries, in an index covate wrote itself: they are
+    numbers, so they are used as written, not counted again from the entries.
+    """
+    project = make_project(tmp_path)
+    save_scored(project, [("session_a", 1, 10), ("session_b", 2, 20), ("session_c", 3, 30)])
+    assert SessionStorageManager(project).cleanup_old_sessions(max_sessions=2) == 1
+    index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
+    written = index_file.read_bytes()
+
+    storage = SessionStorageManager(project)
+
+    assert [e["session_id"] for e in storage.list_sessions()] == ["session_c", "session_b"]
+    assert tuple(storage.get_statistics()[key] for key in TOTALS) == (3, 6, 60)
+    assert index_file.read_bytes() == written
+    save_scored(project, [("session_d", 4, 40)])
+    index = json.loads(index_file.read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in index["sessions"]] == ["session_b", "session_c", "session_d"]
+    assert tuple(index["statistics"][key] for key in TOTALS) == (4, 10, 100)
+
+
+def test_totals_that_are_not_numbers_are_counted_again_from_an_index_in_the_older_form(tmp_path):
+    """Entries saved before the short keys give the score as "quiz_score" and the time as "time_spent"."""
+    project = make_project(tmp_path)
+    save_scored(project, [("session_a", 1, 10), ("session_b", 2, 20)])
+    index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
+    index = json.loads(index_file.read_text(encoding="utf-8"))
+    index["sessions"] = [
+        {"session_id": e["sid"], "filename": e["fn"], "saved_at": e["ts"], "quiz_score": e["qs"], "time_spent": e["t"]}
+        for e in index["sessions"]
+    ]
+    index["statistics"]["total_sessions"] = "2"
+    index_file.write_text(json.dumps(index), encoding="utf-8")
+
+    assert tuple(SessionStorageManager(project).get_statistics()[key] for key in TOTALS) == (2, 3, 30)
+    save_scored(project, [("session_c", 3, 30)])
+    written = json.loads(index_file.read_text(encoding="utf-8"))
+    assert [entry.get("sid") or entry.get("session_id") for entry in written["sessions"]] == ["session_a", "session_b", "session_c"]
+    assert tuple(written["statistics"][key] for key in TOTALS) == (3, 6, 60)
+
+
 def giving_b_the_session_id(project: str, value) -> str:
     """Set session_b's own session_id in its file to value, or remove it ("missing"); its file name."""
     files = {e["session_id"]: e["filename"] for e in SessionStorageManager(project).list_sessions()}
@@ -653,9 +696,17 @@ def giving_b_the_session_id(project: str, value) -> str:
 
 
 @pytest.mark.parametrize("index", ["intact", "cut"])
-@pytest.mark.parametrize("value", ["missing", None, ""], ids=["missing", "null", "empty"])
-def test_a_session_file_that_gives_no_session_id_is_counted_as_unreadable(tmp_path, ledger, index, value):
-    """The ledger keeps a session by its id and answers 400 to one without it (platform/app/api/ingest/route.ts)."""
+@pytest.mark.parametrize(
+    "value",
+    ["missing", None, "", 0, False, 7, ["session_b"], {}],
+    ids=["missing", "null", "empty", "zero", "false", "a-number", "a-list", "an-object"],
+)
+def test_a_session_file_that_gives_no_session_id_as_text_is_counted_as_unreadable(tmp_path, ledger, index, value):
+    """The ledger keeps a session by its id, as text (platform/app/api/ingest/route.ts).
+
+    It answers 400 to one without it, and to 0 or false; a list, an object or a number it
+    turns into some other text, and ["session_b"] would overwrite session_b.
+    """
     stub = ledger(200)
     project = make_project(tmp_path)
     save_in_order(project, ["session_a", "session_b", "session_c"])
@@ -678,22 +729,6 @@ def test_a_session_file_that_gives_no_session_id_is_counted_as_unreadable(tmp_pa
     written = json.loads((Path(project) / ".mcp-sidecar" / "sessions" / "index.json").read_text(encoding="utf-8"))
     b = "session_b" if index == "intact" else Path(b_file).stem
     assert [entry["sid"] for entry in written["sessions"]] == ["session_a", b, "session_c", "session_d"]
-
-
-def test_a_session_file_whose_id_is_a_number_is_sent_as_before_and_listed_by_its_file_name(tmp_path, ledger):
-    stub = ledger(200)
-    project = make_project(tmp_path)
-    save_in_order(project, ["session_a", "session_b"])
-    b_file = giving_b_the_session_id(project, 7)
-    cut_the_index(project)
-
-    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
-
-    assert json.loads(run.stdout) == {"synced": 2, "failed": 0, "errors": []}
-    assert [r["body"]["client_id"] for r in stub.requests] == [7, "session_a"]
-    save_in_order(project, ["session_c"])
-    written = json.loads((Path(project) / ".mcp-sidecar" / "sessions" / "index.json").read_text(encoding="utf-8"))
-    assert [entry["sid"] for entry in written["sessions"]] == ["session_a", Path(b_file).stem, "session_c"]
 
 
 def cut_the_index(project: str) -> Path:
