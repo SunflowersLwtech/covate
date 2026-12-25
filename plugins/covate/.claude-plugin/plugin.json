@@ -1,7 +1,7 @@
 {
   "name": "covate",
   "displayName": "Covate",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Spaced review of what you learned while your AI assistant codes: quiz pages built from what is due (after 1, 7, then 30 days) and what you just met, scored on your first answers.",
   "author": {
     "name": "SunflowersLwtech",
