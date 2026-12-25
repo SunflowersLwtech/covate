@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from covate import platform_sync
-from covate.storage import SessionStorageManager
+from covate.storage import SessionStorageManager, serializers
 
 TOKEN = "tok-3f9c1a7e5b"
 
@@ -269,6 +269,22 @@ def test_sessions_whose_files_cannot_be_read_are_counted(tmp_path, ledger):
     assert json.loads(as_json.stdout) == {"synced": 1, "failed": 0, "errors": [], "unreadable": 2}
 
 
+def test_the_unreadable_count_adds_up_every_project(tmp_path, ledger):
+    stub = ledger(200)
+    one, two = make_project(tmp_path, "one"), make_project(tmp_path, "two")
+    save_sessions(one, 2)
+    save_sessions(two, 3)
+    spoil_session_files(one, 1)
+    spoil_session_files(two, 2)
+    env = {"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN}
+
+    as_json = run_sync("--json", one, two, cwd=str(tmp_path), env_extra=env)
+    assert json.loads(as_json.stdout)["unreadable"] == 3
+    text = run_sync(one, two, cwd=str(tmp_path), env_extra=env)
+    assert text.stderr.count(f"Skipped 1 session in {one}: could not read its file.") == 1
+    assert text.stderr.count(f"Skipped 2 sessions in {two}: could not read their files.") == 1
+
+
 def test_a_stop_still_counts_the_unreadable_sessions_before_it(tmp_path, ledger):
     stub = ledger(403)
     project = make_project(tmp_path)
@@ -373,6 +389,127 @@ def test_an_index_that_cannot_be_read_is_rebuilt_from_the_session_files(tmp_path
     storage = SessionStorageManager(project)
     assert [e["session_id"] for e in storage.list_sessions()] == ["session_c", "session_a", "session_b"]
     assert storage.get_statistics()["total_sessions"] == 3
+
+
+def cut_the_index(project: str) -> Path:
+    """Leave the session index the way a process killed while writing it did."""
+    index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
+    index_file.write_bytes(cut_inside_a_character(index_file.read_text(encoding="utf-8")))
+    return index_file
+
+
+def spoil_keeping_its_time(session_file: Path, spoil) -> None:
+    """Spoil a session file, keeping the time it was saved at."""
+    saved = session_file.stat()
+    session_file.write_bytes(spoil(session_file.read_text(encoding="utf-8")))
+    os.utime(session_file, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [cut_inside_a_character, lambda text: json.dumps([json.loads(text)]).encode("utf-8")],
+    ids=["cut-inside-a-utf8-character", "a-json-list"],
+)
+def test_a_session_file_that_cannot_be_read_is_counted_when_the_index_is_rebuilt(tmp_path, ledger, spoil):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b", "session_c"])
+    files = {e["session_id"]: e["filename"] for e in SessionStorageManager(project).list_sessions()}
+    spoil_keeping_its_time(Path(project) / ".mcp-sidecar" / "sessions" / files["session_b"], spoil)
+    cut_the_index(project)
+    env = {"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN}
+
+    run = run_sync(cwd=project, env_extra=env)
+
+    assert run.returncode == 0, run.stderr
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == ["session_a", "session_c"]
+    assert run.stderr.count(f"Skipped 1 session in {project}: could not read its file.") == 1
+    as_json = run_sync("--json", cwd=project, env_extra=env)
+    assert json.loads(as_json.stdout) == {"synced": 2, "failed": 0, "errors": [], "unreadable": 1}
+
+    # The next save keeps it in the index, where it was saved, so later runs count it too.
+    save_in_order(project, ["session_d"])
+    storage = SessionStorageManager(project)
+    listed = storage.list_sessions()
+    assert listed[0]["session_id"] == "session_d"
+    assert [e["filename"] for e in listed[1:]] == [files["session_c"], files["session_b"], files["session_a"]]
+    assert storage.get_statistics()["total_sessions"] == 4
+
+
+def test_a_session_whose_score_is_not_a_number_is_listed_once_when_the_index_is_rebuilt(tmp_path):
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a"])
+    (entry,) = SessionStorageManager(project).list_sessions()
+    session_file = Path(project) / ".mcp-sidecar" / "sessions" / entry["filename"]
+    record = json.loads(session_file.read_text(encoding="utf-8"))
+    record["results"]["quiz_score"] = "1"
+    session_file.write_text(json.dumps(record), encoding="utf-8")
+    cut_the_index(project)
+
+    assert [e["filename"] for e in SessionStorageManager(project).list_sessions()] == [entry["filename"]]
+
+
+def test_a_macos_attributes_file_is_not_taken_for_a_session_when_the_index_is_rebuilt(tmp_path, ledger):
+    """On a volume that cannot hold extended attributes (exFAT, SMB), macOS writes them to "._<name>"."""
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b"])
+    folder = Path(project) / ".mcp-sidecar" / "sessions"
+    for name in os.listdir(folder):
+        (folder / f"._{name}").write_bytes(b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        ")
+    cut_the_index(project)
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert json.loads(run.stdout) == {"synced": 2, "failed": 0, "errors": []}
+
+
+def test_a_temp_file_left_by_a_killed_save_is_not_taken_for_a_session(tmp_path, monkeypatch):
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b"])
+    folder = Path(project) / ".mcp-sidecar" / "sessions"
+    before = set(os.listdir(folder))
+
+    def killed(source, target):
+        raise KeyboardInterrupt
+
+    # Killed between writing its temp file and swapping it in: the temp file stays.
+    with monkeypatch.context() as patch:
+        patch.setattr(serializers, "_discard", lambda path: None)
+        patch.setattr(serializers.os, "replace", killed)
+        with pytest.raises(KeyboardInterrupt):
+            save_in_order(project, ["session_c"])
+    assert len(set(os.listdir(folder)) - before) == 1  # the temp file
+    cut_the_index(project)
+
+    listed = [e["session_id"] for e in SessionStorageManager(project).list_sessions()]
+    assert sorted(listed) == ["session_a", "session_b"]
+
+
+def test_a_session_deleted_through_covate_stays_deleted_when_the_index_is_rebuilt(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b", "session_c"])
+    assert SessionStorageManager(project).delete_session("session_b")
+    cut_the_index(project)
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == ["session_a", "session_c"]
+
+
+def test_covate_sync_does_not_write_the_index_it_rebuilt(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b"])
+    index_file = cut_the_index(project)
+    before = index_file.read_bytes()
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert index_file.read_bytes() == before
 
 
 def test_no_token_exits_2_and_points_at_the_dashboard(tmp_path, ledger):
