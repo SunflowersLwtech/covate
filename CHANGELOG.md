@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-26
+
+### Fixed
+- **Saving or deleting a session no longer stops halfway on an index whose totals are not numbers.** An `index.json` edited by hand or written by another tool can hold a total that is text, null, a list, `true` or missing, or an entry whose score or time is not a number. Saving through the MCP used to write the session file and then stop, so the index never listed that session; deleting removed the file and then stopped, so the index kept listing it; a total of `true` was counted on from 1. When a total is missing or not a number, the three totals are now counted again from the entries, in memory, the way a rebuilt index is: the next save writes them, and `covate sync` still never writes the index. Deleting works out what comes off the totals before it removes the file, taking a score or time that is not a number as 0, and `recalculate_statistics` counts the same way. An index covate wrote itself is used as written. (#104)
+- **`covate sync` counts a session file with no session id as one it could not read.** A file whose own `session_id` is missing, null or empty was sent without an id when the index was intact, so the ledger answered 400 "client_id required" and every run reported a failure and exited 1; after a rebuild it was neither sent nor counted, and the index was rebuilt again on every read. Such a session is now skipped and counted under `unreadable`, and a rebuilt index lists it by its file name. A `session_id` that is a number is still sent as before. (#104)
+
+### Changed
+- The 1.3.2 plugins run the 1.3.2 release commit.
+
 ## [1.3.1] - 2026-12-25
 
 ### Fixed
