@@ -374,6 +374,24 @@ async def test_learning_session_rejects_a_malformed_question_before_opening(clie
     assert launches == []
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Why does \u05dc\u05de\u05d4\u200f retry?",  # Hebrew with a right-to-left mark
+        "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 retry?",  # Persian with a zero-width non-joiner
+        "Who is \U0001F468\u200d\U0001F469\u200d\U0001F467 here?",  # an emoji ZWJ sequence
+    ],
+    ids=["rtl-mark", "zwnj", "emoji-zwj"],
+)
+async def test_learning_session_opens_a_question_with_invisible_marks_inside_text(client, project_dir, launches, question):
+    result = await client.call_tool(
+        "learning_session", {"project_directory": project_dir, "quizzes": [{**QUIZZES[0], "question": question}], "timeout": 60}
+    )
+    assert result.data["status"] == "completed"
+    (launch,) = launches
+    assert launch["quizzes"][0]["question"] == question
+
+
 async def test_learning_session_rejects_more_than_ten_questions(client, project_dir, launches):
     quizzes = [{**QUIZZES[1], "question": f"Question {n}?"} for n in range(11)]
     with pytest.raises(ToolError, match=r"(?s)\bquizzes\s.*too_long"):

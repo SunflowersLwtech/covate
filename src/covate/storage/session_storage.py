@@ -166,7 +166,7 @@ class SessionStorageManager:
             session_id: The session ID to load
 
         Returns:
-            Session data or None if not found
+            Session data, or None if not found or its file cannot be read
         """
         # Find in index (supports both old "session_id" and new "sid" keys)
         for entry in self._index["sessions"]:
@@ -174,7 +174,9 @@ class SessionStorageManager:
             if entry_sid == session_id:
                 filename = self._get_entry_field(entry, "filename", "fn")
                 session_file = self.storage_dir / filename
-                return load_json_file(session_file)
+                data = load_json_file(session_file)
+                # A file holding valid JSON that is not an object is no session record either.
+                return data if isinstance(data, dict) else None
 
         return None
     
