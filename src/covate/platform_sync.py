@@ -143,13 +143,31 @@ def _picks(raw_answers: list[Any]) -> dict[int, Any]:
     return picks
 
 
-def _map_session(record: dict[str, Any]) -> dict[str, Any]:
-    """Map a stored session record to the /api/ingest request body (tolerant)."""
+def _map_session(record: dict[str, Any]) -> dict[str, Any] | None:
+    """Map a stored session record to the /api/ingest request body (tolerant).
+
+    None when a field is not the type covate writes, as in a file edited by hand or written
+    by another tool ("results" a list, say); covate sync counts that session as one it could
+    not read. A field that is missing, null or empty is read as empty.
+    """
     quizzes = record.get("quizzes") or []
-    picks = _picks((record.get("results") or {}).get("answers") or [])
+    results = record.get("results") or {}
     focus = record.get("focus_areas") or []
-    topic = focus[0] if focus else None
     meta = record.get("metadata") or {}
+    project_dir = record.get("project_directory") or ""
+    if not (
+        isinstance(quizzes, list)
+        and isinstance(results, dict)
+        and isinstance(focus, list)
+        and isinstance(meta, dict)
+        and isinstance(project_dir, str)
+    ):
+        return None
+    raw_answers = results.get("answers") or []
+    if not isinstance(raw_answers, list):
+        return None
+    picks = _picks(raw_answers)
+    topic = focus[0] if focus else None
 
     answers: list[dict[str, Any]] = []
     for i, q in enumerate(quizzes):
@@ -178,7 +196,6 @@ def _map_session(record: dict[str, Any]) -> dict[str, Any]:
             "concept": q.get("concept") or q.get("question"),
         })
 
-    project_dir = record.get("project_directory") or ""
     return {
         "client_id": record.get("session_id"),
         "project": os.path.basename(project_dir.rstrip("/\\")) or None,
@@ -236,7 +253,8 @@ def _sync_project(project_directory: str, url: str, token: str, limit: int = SES
 
     It stops at the first answer every later session would get too (see _STOP_STATUSES);
     the summary then counts the sessions it did not try as "not_sent". Sessions whose file
-    it could not read are counted as "unreadable".
+    it could not read, or whose record is not the shape covate writes, are counted as
+    "unreadable".
     """
     storage = SessionStorageManager(project_directory)
     entries = _on_disk(storage, limit)
@@ -252,10 +270,11 @@ def _sync_project(project_directory: str, url: str, token: str, limit: int = SES
     for position, entry in enumerate(entries):
         session_id = entry["session_id"]
         record = storage.load_session(session_id)
-        if not record:
+        body = _map_session(record) if record else None
+        if body is None:
             unreadable += 1
             continue
-        ok, msg = _post(url, token, _map_session(record))
+        ok, msg = _post(url, token, body)
         if ok:
             synced += 1
             continue

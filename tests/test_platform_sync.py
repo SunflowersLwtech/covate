@@ -57,6 +57,49 @@ def test_unusable_timestamps_are_dropped_not_sent(stored):
     assert _iso_timestamp(stored) is None
 
 
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("results", [1]),
+        ("results", "done"),
+        ("results", 3),
+        ("results", {"answers": 5}),
+        ("results", {"answers": "AB"}),
+        ("metadata", [1]),
+        ("metadata", "2026-10-23"),
+        ("quizzes", 5),
+        ("quizzes", "Q?"),
+        ("quizzes", {"0": {"question": "Q?", "options": ["yes", "no"], "answer": "yes"}}),
+        ("focus_areas", 1),
+        ("focus_areas", "logic"),
+        ("focus_areas", {"0": "logic"}),
+        ("project_directory", 7),
+        ("project_directory", ["retry-demo"]),
+    ],
+)
+def test_a_record_not_in_the_shape_covate_writes_is_not_mapped(field, value):
+    # covate sync counts such a session as one it could not read (tests/test_sync_cli.py).
+    record = json.loads(REAL_SESSION.read_text(encoding="utf-8"))
+    record[field] = value
+    assert _map_session(record) is None
+
+
+@pytest.mark.parametrize("field", ["results", "metadata", "quizzes", "focus_areas", "project_directory"])
+@pytest.mark.parametrize("empty", ["missing", None, [], {}, ""])
+def test_a_missing_or_empty_field_is_read_as_empty(field, empty):
+    record = json.loads(REAL_SESSION.read_text(encoding="utf-8"))
+    if empty == "missing":
+        del record[field]
+    else:
+        record[field] = empty
+    body = _map_session(record)
+    assert body is not None and body["client_id"] == "1792690295_25edc417"
+    if field == "quizzes":
+        assert body["answers"] == []
+    else:
+        assert len(body["answers"]) == 3
+
+
 def test_completed_at_falls_back_to_saved_at():
     body = _map_session({"session_id": "s", "saved_at": "2026-10-23T01:32:17+00:00", "metadata": {}})
     assert body["completed_at"] == "2026-10-23T01:32:17+00:00"
