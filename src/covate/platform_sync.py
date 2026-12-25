@@ -151,8 +151,12 @@ def _map_session(record: dict[str, Any]) -> dict[str, Any] | None:
 
     None when a field is not the type covate writes, as in a file edited by hand or written
     by another tool ("results" a list, say); covate sync counts that session as one it could
-    not read. A field that is missing, null or empty is read as empty.
+    not read. A field that is missing, null or empty is read as empty, except the session id:
+    the ledger keeps a session by it and refuses one without it (HTTP 400), so a record with
+    none is not mapped either.
     """
+    if record.get("session_id") in (None, ""):
+        return None
     quizzes = record.get("quizzes") or []
     results = record.get("results") or {}
     focus = record.get("focus_areas") or []

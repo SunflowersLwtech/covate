@@ -519,6 +519,183 @@ def test_an_index_in_the_older_form_is_used_as_written(tmp_path, ledger):
     assert written[2]["sid"] == "session_c"
 
 
+@pytest.mark.parametrize("position", [0, 1, 2], ids=["first", "middle", "last"])
+@pytest.mark.parametrize(
+    "change",
+    [lambda sessions, i: sessions.__setitem__(i, None), lambda sessions, i: sessions[i].pop("fn")],
+    ids=["an-entry-that-is-null", "no-file-name"],
+)
+def test_an_entry_in_a_shape_covate_does_not_write_is_noticed_wherever_it_is_in_the_index(tmp_path, ledger, position, change):
+    """Not only as the first entry: the last one is the newest, the one another tool most likely added."""
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b", "session_c"])
+    index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
+    index = json.loads(index_file.read_text(encoding="utf-8"))
+    change(index["sessions"], position)
+    index_file.write_text(json.dumps(index), encoding="utf-8")
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert "Traceback" not in run.stderr, run.stderr
+    assert json.loads(run.stdout) == {"synced": 3, "failed": 0, "errors": []}
+    assert [r["body"]["client_id"] for r in stub.requests] == ["session_c", "session_b", "session_a"]
+    listed = SessionStorageManager(project).list_sessions()
+    assert [e["session_id"] for e in listed] == ["session_c", "session_b", "session_a"]
+    assert all(isinstance(e["filename"], str) and e["filename"] for e in listed)
+
+
+def save_scored(project: str, sessions: list[tuple[str, int, float]]) -> None:
+    """Save one session per (id, score, seconds spent), in this order."""
+    storage = SessionStorageManager(project)
+    for session_id, score, spent in sessions:
+        storage.save_session(
+            session_id=session_id,
+            session_data={"summary": f"change {session_id}", "quizzes": [{"question": "Q?", "options": ["yes", "no"], "answer": "yes"}]},
+            quiz_score=score,
+            time_spent=spent,
+            answers=[{"question": 0, "answer": "A"}],
+        )
+        time.sleep(0.05)
+
+
+def totals_as(change):
+    """The index with its statistics changed by change(statistics): a shape covate never writes."""
+
+    def spoil(text: str) -> bytes:
+        index = json.loads(text)
+        change(index["statistics"])
+        return json.dumps(index).encode("utf-8")
+
+    return spoil
+
+
+TOTALS = ("total_sessions", "total_quiz_score", "total_time_spent")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        totals_as(lambda stats: stats.__setitem__("total_sessions", "2")),
+        totals_as(lambda stats: stats.__setitem__("total_quiz_score", None)),
+        totals_as(lambda stats: stats.__setitem__("total_time_spent", [30])),
+        totals_as(lambda stats: stats.pop("total_sessions")),
+        totals_as(lambda stats: stats.clear()),
+        totals_as(lambda stats: stats.__setitem__("total_sessions", True)),
+    ],
+    ids=["a-count-that-is-text", "a-score-total-that-is-null", "a-time-total-that-is-a-list", "no-count", "no-totals", "a-count-that-is-true"],
+)
+def test_sessions_are_saved_and_deleted_when_the_index_totals_are_not_numbers(tmp_path, spoil):
+    """Each save adds to the totals and each delete takes from them, after writing or removing the session file."""
+    project = make_project(tmp_path)
+    save_scored(project, [("session_a", 1, 10), ("session_b", 2, 20)])
+    folder = Path(project) / ".mcp-sidecar" / "sessions"
+    index_file = folder / "index.json"
+    index_file.write_bytes(spoil(index_file.read_text(encoding="utf-8")))
+
+    save_scored(project, [("session_c", 3, 30)])
+
+    written = json.loads(index_file.read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a", "session_b", "session_c"]
+    assert {key: written["statistics"][key] for key in TOTALS} == {"total_sessions": 3, "total_quiz_score": 6, "total_time_spent": 60}
+
+    index_file.write_bytes(spoil(index_file.read_text(encoding="utf-8")))
+    storage = SessionStorageManager(project)
+    b_file = folder / storage.list_sessions()[1]["filename"]
+
+    assert storage.delete_session("session_b")
+
+    assert not b_file.exists()
+    written = json.loads(index_file.read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a", "session_c"]
+    assert {key: written["statistics"][key] for key in TOTALS} == {"total_sessions": 2, "total_quiz_score": 4, "total_time_spent": 40}
+    assert SessionStorageManager(project).get_statistics()["average_score"] == 2
+
+
+@pytest.mark.parametrize(
+    ("spoil", "totals_left"),
+    [
+        (listing_b_as(lambda sessions, i: sessions[i].__setitem__("qs", "2")), (1, 3, 10)),
+        (listing_b_as(lambda sessions, i: sessions[i].__setitem__("t", [20])), (1, 1, 30)),
+        (listing_b_as(in_the_older_form(quiz_score="2", time_spent=20)), (1, 3, 10)),
+    ],
+    ids=["a-score-that-is-text", "a-time-that-is-a-list", "older-keys-with-a-score-that-is-text"],
+)
+def test_a_session_whose_entry_gives_a_score_or_time_that_is_not_a_number_can_be_deleted(tmp_path, spoil, totals_left):
+    project = make_project(tmp_path)
+    save_scored(project, [("session_a", 1, 10), ("session_b", 2, 20)])
+    folder = Path(project) / ".mcp-sidecar" / "sessions"
+    index_file = folder / "index.json"
+    index_file.write_bytes(spoil(index_file.read_text(encoding="utf-8")))
+    storage = SessionStorageManager(project)
+    b_file = folder / storage.list_sessions()[0]["filename"]
+
+    assert storage.delete_session("session_b")
+
+    assert not b_file.exists()
+    written = json.loads(index_file.read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a"]
+    # What is not a number comes off as 0; the rest comes off as before.
+    assert tuple(written["statistics"][key] for key in TOTALS) == totals_left
+
+
+def giving_b_the_session_id(project: str, value) -> str:
+    """Set session_b's own session_id in its file to value, or remove it ("missing"); its file name."""
+    files = {e["session_id"]: e["filename"] for e in SessionStorageManager(project).list_sessions()}
+    session_file = Path(project) / ".mcp-sidecar" / "sessions" / files["session_b"]
+    record = json.loads(session_file.read_text(encoding="utf-8"))
+    if value == "missing":
+        del record["session_id"]
+    else:
+        record["session_id"] = value
+    session_file.write_text(json.dumps(record), encoding="utf-8")
+    return files["session_b"]
+
+
+@pytest.mark.parametrize("index", ["intact", "cut"])
+@pytest.mark.parametrize("value", ["missing", None, ""], ids=["missing", "null", "empty"])
+def test_a_session_file_that_gives_no_session_id_is_counted_as_unreadable(tmp_path, ledger, index, value):
+    """The ledger keeps a session by its id and answers 400 to one without it (platform/app/api/ingest/route.ts)."""
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b", "session_c"])
+    b_file = giving_b_the_session_id(project, value)
+    if index == "cut":
+        cut_the_index(project)
+    env = {"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN}
+
+    run = run_sync(cwd=project, env_extra=env)
+
+    assert run.returncode == 0, run.stderr
+    assert [r["body"]["client_id"] for r in stub.requests] == ["session_c", "session_a"]
+    assert run.stderr.count(f"Skipped 1 session in {project}: its file could not be read as a Covate quiz.") == 1
+    as_json = run_sync("--json", cwd=project, env_extra=env)
+    assert json.loads(as_json.stdout) == {"synced": 2, "failed": 0, "errors": [], "unreadable": 1}
+
+    # A rebuilt index lists it by its file name, so the index the next save writes names every
+    # session as text and is used as written, not rebuilt on every read.
+    save_in_order(project, ["session_d"])
+    written = json.loads((Path(project) / ".mcp-sidecar" / "sessions" / "index.json").read_text(encoding="utf-8"))
+    b = "session_b" if index == "intact" else Path(b_file).stem
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a", b, "session_c", "session_d"]
+
+
+def test_a_session_file_whose_id_is_a_number_is_sent_as_before_and_listed_by_its_file_name(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b"])
+    b_file = giving_b_the_session_id(project, 7)
+    cut_the_index(project)
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert json.loads(run.stdout) == {"synced": 2, "failed": 0, "errors": []}
+    assert [r["body"]["client_id"] for r in stub.requests] == [7, "session_a"]
+    save_in_order(project, ["session_c"])
+    written = json.loads((Path(project) / ".mcp-sidecar" / "sessions" / "index.json").read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a", Path(b_file).stem, "session_c"]
+
+
 def cut_the_index(project: str) -> Path:
     """Leave the session index the way a process killed while writing it did."""
     index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
@@ -653,16 +830,28 @@ def test_a_session_deleted_through_covate_stays_deleted_when_the_index_is_rebuil
     assert sorted(r["body"]["client_id"] for r in stub.requests) == ["session_a", "session_c"]
 
 
-def test_covate_sync_does_not_write_the_index_it_rebuilt(tmp_path, ledger):
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        cut_inside_a_character,
+        listing_b_as(lambda sessions, i: sessions.__setitem__(i, None)),
+        totals_as(lambda stats: stats.__setitem__("total_sessions", "2")),
+    ],
+    ids=["cut-inside-a-utf8-character", "an-entry-that-is-null", "a-count-that-is-text"],
+)
+def test_covate_sync_does_not_write_an_index_it_cannot_use_as_written(tmp_path, ledger, spoil):
+    """Rebuilt or recounted in memory only: a save landing between a read and a write by covate sync would be lost."""
     stub = ledger(200)
     project = make_project(tmp_path)
     save_in_order(project, ["session_a", "session_b"])
-    index_file = cut_the_index(project)
+    index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
+    index_file.write_bytes(spoil(index_file.read_text(encoding="utf-8")))
     before = index_file.read_bytes()
 
     run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
 
     assert run.returncode == 0, run.stderr
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == ["session_a", "session_b"]
     assert index_file.read_bytes() == before
 
 
