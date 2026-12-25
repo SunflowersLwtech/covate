@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-25
+
+### Fixed
+- **`covate sync` no longer stops at a session file it cannot read.** A file cut short (also inside a multi-byte character), valid JSON that is not a session object, a record whose fields are not the shape covate writes (`results` a list, `quizzes` not a list, and so on), an answer of more than 4300 digits, or a file nested deeper than Python's JSON reader allows used to end the run with a traceback, sending nothing after it in that project or the ones after it. Such a session is now skipped and the run goes on: each project with any prints "Skipped N sessions in <project>: their files could not be read as Covate quizzes." to stderr, and `--json` reports their total as `unreadable`, also when the run stops early. The exit code is unchanged. covate never writes these files itself; a file edited by hand, cut short by a crash, or written by another tool can be one. (#96, #97, #99, #100)
+- **A session index that cannot be used is rebuilt from the session files instead of starting empty.** An `index.json` that is cut short, is not an object, lacks its session list or statistics, or lists an entry whose id or file name is not text used to make `covate sync` say there was nothing to send (or stop with a traceback), and the next save wrote an index listing only the new session. The index is now rebuilt in memory, newest session first, and lists the sessions whose file cannot be read too, so they are counted; the next save writes it, and `covate sync` itself never does. A session deleted through covate stays deleted, and an index in the older long-key form is still used as written. (#97, #98, #101)
+- **Session files, the index and project meta are saved whole.** Each is written to a temporary file next to it and swapped in, so a process killed mid-write leaves the old file instead of one cut short. On Windows, when another process holds the file open, the save is retried for about 0.4 s and then written in place, as before. (#97)
+- `learning_session` refuses an answer of more than 4300 digits with its usual message instead of a Python error. Leading zeros are dropped the way the quiz page and the ledger drop them, and the answer cases the three share gain "10", "00" and very long digit strings, so all three still read every answer alike. (#96, #100, #101)
+
+### Changed
+- The 1.3.1 plugins run the 1.3.1 release commit.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added
