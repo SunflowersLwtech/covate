@@ -235,16 +235,25 @@ def _sync_project(project_directory: str, url: str, token: str, limit: int = SES
     """Post a project's stored sessions; the summary, and whether it stopped early.
 
     It stops at the first answer every later session would get too (see _STOP_STATUSES);
-    the summary then counts the sessions it did not try as "not_sent".
+    the summary then counts the sessions it did not try as "not_sent". Sessions whose file
+    it could not read are counted as "unreadable".
     """
     storage = SessionStorageManager(project_directory)
     entries = _on_disk(storage, limit)
-    synced = failed = 0
+    synced = failed = unreadable = 0
     errors: list[str] = []
+
+    def summary() -> dict[str, Any]:
+        result: dict[str, Any] = {"synced": synced, "failed": failed, "errors": errors[:5]}
+        if unreadable:
+            result["unreadable"] = unreadable
+        return result
+
     for position, entry in enumerate(entries):
         session_id = entry["session_id"]
         record = storage.load_session(session_id)
         if not record:
+            unreadable += 1
             continue
         ok, msg = _post(url, token, _map_session(record))
         if ok:
@@ -253,12 +262,12 @@ def _sync_project(project_directory: str, url: str, token: str, limit: int = SES
         failed += 1
         errors.append(f"{session_id}: {msg}")
         if _status(msg) in _STOP_STATUSES or msg.startswith(UNREACHABLE):
-            summary: dict[str, Any] = {"synced": synced, "failed": failed, "errors": errors[:5]}
+            stopped_at = summary()
             not_sent = len(entries) - position - 1
             if not_sent:
-                summary["not_sent"] = not_sent
-            return summary, True
-    return {"synced": synced, "failed": failed, "errors": errors[:5]}, False
+                stopped_at["not_sent"] = not_sent
+            return stopped_at, True
+    return summary(), False
 
 
 def _on_disk(storage: SessionStorageManager, limit: int) -> list[dict[str, Any]]:
@@ -369,12 +378,15 @@ def cli(argv: list[str]) -> int:
         return 2
 
     total: dict[str, Any] = {"synced": 0, "failed": 0, "errors": []}
+    unreadable: dict[str, int] = {}
     stopped = False
     for position, project in enumerate(to_send):
         result, stopped = _sync_project(project, url, token)
         total["synced"] += result["synced"]
         total["failed"] += result["failed"]
         total["errors"].extend(result["errors"])
+        if result.get("unreadable"):
+            unreadable[project] = result["unreadable"]
         if not result["synced"] + result["failed"]:
             nothing_to_send.append(project)  # none of its session files could be read
         if stopped:
@@ -384,6 +396,8 @@ def cli(argv: list[str]) -> int:
                 total["not_sent"] = not_sent
             break
     total["errors"] = total["errors"][:5]
+    if unreadable:
+        total["unreadable"] = sum(unreadable.values())
 
     if args.json:
         print(json.dumps(total, indent=2))
@@ -396,6 +410,9 @@ def cli(argv: list[str]) -> int:
                 print(f"  {line}", file=sys.stderr)
         if stopped:
             print("Stopped there: nothing else was sent.", file=sys.stderr)
+        for project, n in unreadable.items():
+            files = "its file" if n == 1 else "their files"
+            print(f"Skipped {_plural(n, 'session')} in {project}: could not read {files}.", file=sys.stderr)
         for project in nothing_to_send:
             print(f"No quiz sessions to send in {project}.")
         for project in without:
