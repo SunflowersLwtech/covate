@@ -242,6 +242,47 @@ def test_a_project_whose_session_files_cannot_be_read_says_so(tmp_path, ledger):
     assert run.stdout.count(f"No quiz sessions to send in {broken}.") == 1
 
 
+def cut_inside_a_character(text: str) -> bytes:
+    """The file a process killed mid-write leaves: cut one byte into the first non-ASCII character."""
+    data = text.encode("utf-8")
+    first = next(i for i, byte in enumerate(data) if byte >= 0x80)
+    return data[: first + 1]
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        cut_inside_a_character,
+        lambda text: json.dumps([json.loads(text)]).encode("utf-8"),
+    ],
+    ids=["cut-inside-a-utf8-character", "a-json-list"],
+)
+def test_an_unreadable_session_file_does_not_stop_the_projects_after_it(tmp_path, ledger, spoil):
+    stub = ledger(200)
+    broken = make_project(tmp_path, "one")
+    full = make_project(tmp_path, "two")
+    storage = SessionStorageManager(broken)
+    storage.save_session(
+        session_id="session_cut",
+        session_data={
+            "summary": "退出时保存",
+            "quizzes": [{"question": "Q?", "options": ["yes", "no"], "answer": "yes", "explanation": "because"}],
+        },
+        answers=[{"question": 0, "answer": "A"}],
+    )
+    (entry,) = storage.list_sessions()
+    session_file = storage.storage_dir / entry["filename"]
+    session_file.write_bytes(spoil(session_file.read_text(encoding="utf-8")))
+    ids = save_sessions(full, 1)
+
+    run = run_sync(broken, full, cwd=str(tmp_path), env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert "Traceback" not in run.stderr, run.stderr
+    assert run.returncode == 0, run.stderr
+    assert [r["body"]["client_id"] for r in stub.requests] == ids
+    assert run.stdout.count(f"No quiz sessions to send in {broken}.") == 1
+
+
 def test_no_token_exits_2_and_points_at_the_dashboard(tmp_path, ledger):
     stub = ledger(200)
     project = make_project(tmp_path)

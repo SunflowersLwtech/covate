@@ -97,7 +97,7 @@ def load_json_file(file_path: Path | str) -> dict[str, Any] | None:
         file_path: Path to the JSON file
 
     Returns:
-        Loaded data or None if file doesn't exist
+        Loaded data, or None if the file doesn't exist or cannot be read
     """
     file_path = Path(file_path)
 
@@ -107,10 +107,12 @@ def load_json_file(file_path: Path | str) -> dict[str, Any] | None:
     try:
         with open(file_path, "r", encoding="utf-8") as f:
             return json.load(f)
-    except json.JSONDecodeError as e:
+    except ValueError as e:
+        # Bad JSON, or bytes that are not UTF-8 (save_json_file writes in place, so a
+        # process killed mid-write can leave a file cut inside a multi-byte character).
         debug_log(f"Error parsing JSON file {file_path}: {e}")
         return None
-    except IOError as e:
+    except OSError as e:
         debug_log(f"Error reading file {file_path}: {e}")
         return None
 
