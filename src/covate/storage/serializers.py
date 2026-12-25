@@ -167,6 +167,11 @@ def load_json_file(file_path: Path | str) -> dict[str, Any] | None:
         # still do when Windows refuses the swap).
         debug_log(f"Error parsing JSON file {file_path}: {e}")
         return None
+    except RecursionError as e:
+        # Nested deeper than the json module reads. covate writes a few levels; a file edited
+        # by hand or written by another tool can hold more.
+        debug_log(f"Error parsing JSON file {file_path}: {e}")
+        return None
     except OSError as e:
         debug_log(f"Error reading file {file_path}: {e}")
         return None

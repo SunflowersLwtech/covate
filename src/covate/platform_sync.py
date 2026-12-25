@@ -114,7 +114,10 @@ def _option_index(value: Any, options: list[Any]) -> int | None:
     if len(text) == 1 and text.isascii() and text.isalpha():
         return in_range(ord(text.upper()) - ord("A"))
     if text.isascii() and text.isdigit():
-        return in_range(int(text))
+        # int() refuses more than 4300 digits, and a number longer than the option count names
+        # no option anyway. Leading zeros go first: JavaScript's Number() reads "002" as 2.
+        digits = text.lstrip("0") or "0"
+        return in_range(int(digits)) if len(digits) <= len(str(len(options))) else None
     labelled = _LABELLED.match(text)
     if labelled:
         return in_range(ord(labelled.group(1).upper()) - ord("A"))
@@ -270,11 +273,19 @@ def _sync_project(project_directory: str, url: str, token: str, limit: int = SES
     for position, entry in enumerate(entries):
         session_id = entry["session_id"]
         record = storage.load_session(session_id)
-        body = _map_session(record) if record else None
-        if body is None:
+        try:
+            body = _map_session(record) if record else None
+            sent = _post(url, token, body) if body is not None else None
+        except RecursionError:
+            # A value nested almost as deep as the json module reads (deeper and the file does
+            # not load) can still recurse past the limit in str() of an option or in json.dumps
+            # of the body, before anything is sent: the topic sits one level deeper in the body
+            # than in focus_areas, and Python 3.14 runs out of stack encoding sooner than decoding.
+            sent = None
+        if sent is None:
             unreadable += 1
             continue
-        ok, msg = _post(url, token, body)
+        ok, msg = sent
         if ok:
             synced += 1
             continue

@@ -100,6 +100,20 @@ def test_a_missing_or_empty_field_is_read_as_empty(field, empty):
         assert len(body["answers"]) == 3
 
 
+@pytest.mark.parametrize("empty", ["missing", None, [], {}, ""], ids=["missing", "null", "list", "object", "string"])
+def test_missing_or_empty_answers_in_results_are_read_as_no_picks(empty):
+    # covate writes `answers or []` (session_storage.py), so never null; another tool can.
+    record = json.loads(REAL_SESSION.read_text(encoding="utf-8"))
+    if empty == "missing":
+        del record["results"]["answers"]
+    else:
+        record["results"]["answers"] = empty
+    body = _map_session(record)
+    assert body is not None and body["client_id"] == "1792690295_25edc417"
+    assert [(a["user_answer"], a["is_correct"]) for a in body["answers"]] == [(None, None)] * 3
+    assert [a["correct_answer"] for a in body["answers"]] == ["To spread load", "A max attempt count", "503"]
+
+
 def test_completed_at_falls_back_to_saved_at():
     body = _map_session({"session_id": "s", "saved_at": "2026-10-23T01:32:17+00:00", "metadata": {}})
     assert body["completed_at"] == "2026-10-23T01:32:17+00:00"
