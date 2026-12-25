@@ -449,8 +449,9 @@ class SessionStorageManager:
                     continue
 
                 session_id = data.get("session_id")
-                if not isinstance(session_id, str) or session_id == "":
-                    # Missing, null, empty or not text (edited by hand or by another tool):
+                if not isinstance(session_id, str) or session_id.strip() == "":
+                    # Missing, null, empty, only spaces or not text (edited by hand or by
+                    # another tool), the ids covate sync does not send (platform_sync._map_session):
                     # listed by its file name, as an unreadable file is, so this index names
                     # every session and is used as written next time instead of rebuilt.
                     session_id = session_file.stem

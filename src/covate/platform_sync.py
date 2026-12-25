@@ -152,16 +152,18 @@ def _map_session(record: dict[str, Any]) -> dict[str, Any] | None:
     None when a field is not the type covate writes, as in a file edited by hand or written
     by another tool ("results" a list, say); covate sync counts that session as one it could
     not read. A field that is missing, null or empty is read as empty, except the session id:
-    the ledger keeps a session by it, as text, so a record whose id is missing, empty or not
-    text is not mapped either.
+    the ledger keeps a session by it, as text, so a record whose id is missing, empty, only
+    spaces or not text is not mapped either.
     """
     session_id = record.get("session_id")
-    if not isinstance(session_id, str) or session_id == "":
+    if not isinstance(session_id, str) or session_id.strip() == "":
         # The ledger refuses a falsy id the JavaScript way (null, "", 0, false: HTTP 400 on every
         # sync) and turns any other into text: ["session_b"] becomes session_b and overwrites that
         # session, {} becomes "[object Object]", a whole number past 2**53 loses its last digits
-        # (two sessions, one id), and the NaN Python reads from a file is not JSON at all. covate
-        # writes the id as text; a rebuilt index lists such a file by its file name instead.
+        # (two sessions, one id), and the NaN Python reads from a file is not JSON at all. An id
+        # of spaces only is a blanked id: it names no session, and the ledger keeps one session
+        # per id across all of a person's projects, so every file blanked that way would land on
+        # one. covate writes the id as text; a rebuilt index lists such a file by its file name.
         return None
     quizzes = record.get("quizzes") or []
     results = record.get("results") or {}

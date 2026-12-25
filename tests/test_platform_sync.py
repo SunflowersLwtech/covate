@@ -107,6 +107,26 @@ def test_a_record_whose_session_id_is_not_text_is_not_mapped(value):
     assert _map_session(record) is None
 
 
+@pytest.mark.parametrize(
+    "blank",
+    [" ", "   ", "\t", "\n", " \t\r\n", "\u00a0", "\u3000"],
+    ids=["a-space", "spaces", "a-tab", "a-newline", "mixed", "a-no-break-space", "an-ideographic-space"],
+)
+def test_a_record_whose_session_id_is_only_spaces_is_not_mapped(blank):
+    # A blanked id names no session; the ledger would keep every file blanked that way as one.
+    record = json.loads(REAL_SESSION.read_text(encoding="utf-8"))
+    record["session_id"] = blank
+    assert _map_session(record) is None
+
+
+def test_a_session_id_with_spaces_around_its_text_is_sent_as_written():
+    # Taking the spaces off would send another session's id and overwrite it in the ledger.
+    record = json.loads(REAL_SESSION.read_text(encoding="utf-8"))
+    record["session_id"] = " 1792690295_25edc417\t"
+    body = _map_session(record)
+    assert body is not None and body["client_id"] == " 1792690295_25edc417\t"
+
+
 @pytest.mark.parametrize("field", ["results", "metadata", "quizzes", "focus_areas", "project_directory"])
 @pytest.mark.parametrize("empty", ["missing", None, [], {}, ""])
 def test_a_missing_or_empty_field_is_read_as_empty(field, empty):
