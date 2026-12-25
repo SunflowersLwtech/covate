@@ -436,6 +436,32 @@ def test_a_session_file_that_cannot_be_read_is_counted_when_the_index_is_rebuilt
     assert storage.get_statistics()["total_sessions"] == 4
 
 
+@pytest.mark.parametrize("index", ["intact", "cut"])
+def test_a_session_whose_results_are_a_list_is_skipped_and_the_rest_are_sent(tmp_path, ledger, index):
+    """covate never writes this; a file edited by hand or written by another tool can hold it."""
+    stub = ledger(200)
+    one, two = make_project(tmp_path, "one"), make_project(tmp_path, "two")
+    save_in_order(one, ["session_a", "session_b", "session_c"])
+    ids = save_sessions(two, 1)
+    files = {e["session_id"]: e["filename"] for e in SessionStorageManager(one).list_sessions()}
+    session_file = Path(one) / ".mcp-sidecar" / "sessions" / files["session_b"]
+    record = json.loads(session_file.read_text(encoding="utf-8"))
+    record["results"] = [1]
+    session_file.write_text(json.dumps(record), encoding="utf-8")
+    if index == "cut":
+        cut_the_index(one)
+    env = {"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN}
+
+    run = run_sync(one, two, cwd=str(tmp_path), env_extra=env)
+
+    assert "Traceback" not in run.stderr, run.stderr
+    assert run.returncode == 0, run.stderr
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == sorted(["session_a", "session_c", *ids])
+    assert run.stderr.count(f"Skipped 1 session in {one}: could not read its file.") == 1
+    as_json = run_sync("--json", one, two, cwd=str(tmp_path), env_extra=env)
+    assert json.loads(as_json.stdout) == {"synced": 3, "failed": 0, "errors": [], "unreadable": 1}
+
+
 def test_a_session_whose_score_is_not_a_number_is_listed_once_when_the_index_is_rebuilt(tmp_path):
     project = make_project(tmp_path)
     save_in_order(project, ["session_a"])
