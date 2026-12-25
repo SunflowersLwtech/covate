@@ -51,11 +51,19 @@ class SessionStorageManager:
         debug_log(f"Session storage initialized at: {self.storage_dir}")
     
     def _load_index(self) -> dict[str, Any]:
-        """Load the session index or create a new one."""
+        """Load the session index, rebuild it if it cannot be read, or create a new one."""
         data = load_json_file(self.index_file)
-        if data:
+        if isinstance(data, dict) and isinstance(data.get("sessions"), list) and isinstance(data.get("statistics"), dict):
             return data
-        
+        if self.index_file.exists():
+            # Cut short by a process killed mid-write, or not an index at all. Starting empty
+            # would hide every session saved before it (covate sync would find nothing to
+            # send) and the next save would write an index listing only the new one, while
+            # their files are all still here. Rebuilt in memory: the next save writes it.
+            index, stats = self._index_from_session_files(datetime.now().isoformat())
+            debug_log(f"Could not read {self.index_file}; rebuilt the index from the session files: {stats}")
+            return index
+
         return {
             "version": 1,
             "created_at": datetime.now().isoformat(),
@@ -358,6 +366,16 @@ class SessionStorageManager:
         """
         debug_log("Rebuilding session index from session files...")
 
+        self._index, stats = self._index_from_session_files(
+            self._index.get("created_at", datetime.now().isoformat())
+        )
+        self._save_index()
+
+        debug_log(f"Session index rebuilt: {stats}")
+        return stats
+
+    def _index_from_session_files(self, created_at: str) -> tuple[dict[str, Any], dict[str, int]]:
+        """An index of the session files in the folder, and how many of them it could read."""
         # Find all session files
         session_files = list(self.storage_dir.glob("*.json"))
         session_files = [f for f in session_files if f.name != "index.json"]
@@ -365,7 +383,7 @@ class SessionStorageManager:
         # Reset index
         new_index = {
             "version": 1,
-            "created_at": self._index.get("created_at", datetime.now().isoformat()),
+            "created_at": created_at,
             "rebuilt_at": datetime.now().isoformat(),
             "sessions": [],
             "statistics": {
@@ -409,11 +427,11 @@ class SessionStorageManager:
                 debug_log(f"Error reading session file {session_file}: {e}")
                 stats["errors"] += 1
 
-        self._index = new_index
-        self._save_index()
+        # Oldest first, the order saves append in (list_sessions reads the end as the most
+        # recent). File names begin with the day only, so they do not give that order.
+        new_index["sessions"].sort(key=lambda entry: entry["ts"] if isinstance(entry["ts"], str) else "")
 
-        debug_log(f"Session index rebuilt: {stats}")
-        return stats
+        return new_index, stats
 
     def recalculate_statistics(self) -> dict[str, Any]:
         """

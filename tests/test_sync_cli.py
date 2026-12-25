@@ -12,6 +12,7 @@ import subprocess
 import sys
 import socketserver
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -240,6 +241,46 @@ def test_a_project_whose_session_files_cannot_be_read_says_so(tmp_path, ledger):
     assert run.returncode == 0, run.stderr
     assert [r["body"]["client_id"] for r in stub.requests] == ids
     assert run.stdout.count(f"No quiz sessions to send in {broken}.") == 1
+    assert run.stderr.count(f"Skipped 1 session in {broken}: could not read its file.") == 1
+    assert f"in {full}:" not in run.stderr
+
+
+def spoil_session_files(project: str, how_many: int) -> None:
+    """Overwrite the files of the project's `how_many` most recent sessions with bad JSON."""
+    storage = SessionStorageManager(project)
+    for entry in storage.list_sessions()[:how_many]:
+        (storage.storage_dir / entry["filename"]).write_text("{not json", encoding="utf-8")
+
+
+def test_sessions_whose_files_cannot_be_read_are_counted(tmp_path, ledger):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_sessions(project, 3)
+    spoil_session_files(project, 2)
+    env = {"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN}
+
+    run = run_sync(cwd=project, env_extra=env)
+
+    assert run.returncode == 0, run.stderr
+    assert len(stub.requests) == 1
+    assert run.stderr.count(f"Skipped 2 sessions in {project}: could not read their files.") == 1
+    assert "No quiz sessions to send" not in run.stdout
+    as_json = run_sync("--json", cwd=project, env_extra=env)
+    assert json.loads(as_json.stdout) == {"synced": 1, "failed": 0, "errors": [], "unreadable": 2}
+
+
+def test_a_stop_still_counts_the_unreadable_sessions_before_it(tmp_path, ledger):
+    stub = ledger(403)
+    project = make_project(tmp_path)
+    save_sessions(project, 3)
+    spoil_session_files(project, 1)  # the most recent, which is read first
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 1
+    assert len(stub.requests) == 1
+    result = json.loads(run.stdout)
+    assert (result["synced"], result["failed"], result["not_sent"], result["unreadable"]) == (0, 1, 1, 1)
 
 
 def cut_inside_a_character(text: str) -> bytes:
@@ -254,8 +295,9 @@ def cut_inside_a_character(text: str) -> bytes:
     [
         cut_inside_a_character,
         lambda text: json.dumps([json.loads(text)]).encode("utf-8"),
+        lambda text: json.dumps(text).encode("utf-8"),
     ],
-    ids=["cut-inside-a-utf8-character", "a-json-list"],
+    ids=["cut-inside-a-utf8-character", "a-json-list", "a-json-string"],
 )
 def test_an_unreadable_session_file_does_not_stop_the_projects_after_it(tmp_path, ledger, spoil):
     stub = ledger(200)
@@ -281,6 +323,56 @@ def test_an_unreadable_session_file_does_not_stop_the_projects_after_it(tmp_path
     assert run.returncode == 0, run.stderr
     assert [r["body"]["client_id"] for r in stub.requests] == ids
     assert run.stdout.count(f"No quiz sessions to send in {broken}.") == 1
+
+
+def save_in_order(project: str, session_ids: list[str]) -> None:
+    """Save one session per id, in this order, each with a summary that is not all ASCII."""
+    storage = SessionStorageManager(project)
+    for session_id in session_ids:
+        storage.save_session(
+            session_id=session_id,
+            session_data={
+                "summary": f"退出时保存 {session_id}",
+                "quizzes": [{"question": "Q?", "options": ["yes", "no"], "answer": "yes", "explanation": "because"}],
+            },
+            answers=[{"question": 0, "answer": "A"}],
+        )
+        time.sleep(0.05)  # a later saved_at even where the clock moves in 15.6 ms steps
+
+
+def dropping(key: str):
+    return lambda text: json.dumps({k: v for k, v in json.loads(text).items() if k != key}).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        cut_inside_a_character,
+        lambda text: json.dumps([json.loads(text)]).encode("utf-8"),
+        dropping("sessions"),
+        dropping("statistics"),
+    ],
+    ids=["cut-inside-a-utf8-character", "a-json-list", "no-sessions-list", "no-statistics"],
+)
+def test_an_index_that_cannot_be_read_is_rebuilt_from_the_session_files(tmp_path, ledger, spoil):
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    # Saved b then a: their file names (<day>_b.json, <day>_a.json) sort the other way round.
+    save_in_order(project, ["session_b", "session_a"])
+    index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
+    index_file.write_bytes(spoil(index_file.read_text(encoding="utf-8")))
+
+    run = run_sync(cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert "Traceback" not in run.stderr, run.stderr
+    assert run.returncode == 0, run.stderr
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == ["session_a", "session_b"]
+
+    # The next save writes an index that still lists them, in the order they were saved.
+    save_in_order(project, ["session_c"])
+    storage = SessionStorageManager(project)
+    assert [e["session_id"] for e in storage.list_sessions()] == ["session_c", "session_a", "session_b"]
+    assert storage.get_statistics()["total_sessions"] == 3
 
 
 def test_no_token_exits_2_and_points_at_the_dashboard(tmp_path, ledger):
