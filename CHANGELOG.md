@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-26
+
+### Fixed
+- **`covate sync` sends a session only when its file gives the session id as text.** The ledger refused a `session_id` of `0` or `false` on every run (exit 1). It stored a list or an object under some other id: `["session_b"]` became `session_b` and overwrote that session. It stored a number or `true` as text, so `7` and `"7"`, or two whole numbers past 2**53, landed on one session. Such a file is now counted under `unreadable`, like a file with no id, the same way a rebuilt index already listed it by its file name. This takes back 1.3.2's "A `session_id` that is a number is still sent as before": a number, `true`, a list or an object is no longer sent. What that costs: a session synced earlier under such an id stays in the ledger as it was, later changes to its file are not sent, and each run says it skipped that file. covate itself always writes the id as text, so no file it wrote is skipped. (#107)
+
+### Changed
+- The 1.3.3 plugins run the 1.3.3 release commit.
+
 ## [1.3.2] - 2026-12-26
 
 ### Fixed
