@@ -28,6 +28,8 @@
     {"options": ["To spread load", "To go faster", "No reason"], "value": "\u001cB", "index": null, "why": "a control character is not trimmed"},
     {"options": ["To spread load", "To go faster", "No reason"], "value": "\u0085B", "index": null, "why": "a next-line control character is not trimmed"},
     {"options": ["To spread load", "To go faster", "No reason"], "value": "B)\u001fx", "index": null, "why": "a control character after the label is not a space"},
+    {"options": ["To spread load", "To go faster", "No reason"], "value": "\u200bB", "index": null, "why": "a zero-width space is not white space"},
+    {"options": ["To spread load", "\ufeffTo go faster", "No reason"], "value": "To go faster", "index": 1, "why": "an option text inside a byte order mark"},
     {"options": [], "value": "A", "index": null, "why": "no options"}
   ]
 }
