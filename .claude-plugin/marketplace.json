@@ -11,13 +11,13 @@
       "name": "covate",
       "source": "./plugins/covate",
       "description": "The /covate:review commands: spaced review of what you learned, scored on first answers.",
-      "version": "1.3.1"
+      "version": "1.3.2"
     },
     {
       "name": "covate-mcp",
       "source": "./plugins/covate-mcp",
       "description": "The Covate MCP server (quizzes on changes, debugging memory, terms), run locally from a pinned commit.",
-      "version": "1.3.1"
+      "version": "1.3.2"
     }
   ]
 }
