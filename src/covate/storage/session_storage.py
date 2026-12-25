@@ -376,9 +376,10 @@ class SessionStorageManager:
 
     def _index_from_session_files(self, created_at: str) -> tuple[dict[str, Any], dict[str, int]]:
         """An index of the session files in the folder, and how many of them it could read."""
-        # Find all session files
+        # Find all session files. Not the "._<name>" files macOS writes next to files on a
+        # volume that cannot hold their extended attributes (exFAT, SMB): no session is in one.
         session_files = list(self.storage_dir.glob("*.json"))
-        session_files = [f for f in session_files if f.name != "index.json"]
+        session_files = [f for f in session_files if f.name != "index.json" and not f.name.startswith("._")]
 
         # Reset index
         new_index = {
@@ -396,10 +397,12 @@ class SessionStorageManager:
         stats = {"sessions": 0, "errors": 0}
 
         for session_file in sorted(session_files):
+            listed = False
             try:
                 data = load_json_file(session_file)
                 if not data:
                     stats["errors"] += 1
+                    self._list_unreadable(new_index, session_file)
                     continue
 
                 session_id = data.get("session_id", session_file.stem)
@@ -416,6 +419,7 @@ class SessionStorageManager:
                     "t": time_spent,
                     "sp": data.get("summary", "")[:50],
                 })
+                listed = True
 
                 # Update statistics
                 new_index["statistics"]["total_sessions"] += 1
@@ -426,12 +430,28 @@ class SessionStorageManager:
             except Exception as e:
                 debug_log(f"Error reading session file {session_file}: {e}")
                 stats["errors"] += 1
+                if not listed:
+                    self._list_unreadable(new_index, session_file)
 
         # Oldest first, the order saves append in (list_sessions reads the end as the most
         # recent). File names begin with the day only, so they do not give that order.
         new_index["sessions"].sort(key=lambda entry: entry["ts"] if isinstance(entry["ts"], str) else "")
 
         return new_index, stats
+
+    @staticmethod
+    def _list_unreadable(index: dict[str, Any], session_file: Path) -> None:
+        """List a session file that cannot be read, as the index that could not be read did.
+
+        covate sync then counts it as a session it could not read, and the next save keeps
+        it in the index. Placed by the file's last change, which is when it was saved.
+        """
+        try:
+            saved_at = datetime.fromtimestamp(session_file.stat().st_mtime).isoformat(timespec="microseconds")
+        except OSError:
+            return  # gone since the folder was listed
+        index["sessions"].append({"sid": session_file.stem, "fn": session_file.name, "ts": saved_at, "qs": 0, "t": 0, "sp": ""})
+        index["statistics"]["total_sessions"] += 1
 
     def recalculate_statistics(self) -> dict[str, Any]:
         """

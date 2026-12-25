@@ -5,6 +5,7 @@ old file or the new one, never one cut short. On Windows the swap is refused whi
 process has the target open; it is tried again briefly, then the file is written in place.
 """
 
+import errno
 import json
 import os
 
@@ -35,6 +36,25 @@ def test_a_save_that_fails_part_way_leaves_the_old_file_whole(folder):
     # process killed mid-write would have.
     with pytest.raises(TypeError):
         save_json_file(target, {"sessions": ["new", object()]})
+
+    assert target.read_bytes() == before
+    assert files_in(folder) == ["index.json"]
+
+
+def test_a_disk_that_fills_up_part_way_leaves_the_old_file_whole(folder, monkeypatch):
+    """Only a refused swap falls back to writing in place: that would cut the old file short here."""
+    target = folder / "index.json"
+    save_json_file(target, {"sessions": ["kept"]})
+    before = target.read_bytes()
+
+    def disk_full(data, f, pretty):
+        f.write('{"sessions": ["ne')
+        f.flush()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(serializers, "_dump", disk_full)
+    with pytest.raises(OSError):
+        save_json_file(target, {"sessions": ["new"]})
 
     assert target.read_bytes() == before
     assert files_in(folder) == ["index.json"]
