@@ -241,7 +241,7 @@ def test_a_project_whose_session_files_cannot_be_read_says_so(tmp_path, ledger):
     assert run.returncode == 0, run.stderr
     assert [r["body"]["client_id"] for r in stub.requests] == ids
     assert run.stdout.count(f"No quiz sessions to send in {broken}.") == 1
-    assert run.stderr.count(f"Skipped 1 session in {broken}: could not read its file.") == 1
+    assert run.stderr.count(f"Skipped 1 session in {broken}: its file could not be read as a Covate quiz.") == 1
     assert f"in {full}:" not in run.stderr
 
 
@@ -263,7 +263,7 @@ def test_sessions_whose_files_cannot_be_read_are_counted(tmp_path, ledger):
 
     assert run.returncode == 0, run.stderr
     assert len(stub.requests) == 1
-    assert run.stderr.count(f"Skipped 2 sessions in {project}: could not read their files.") == 1
+    assert run.stderr.count(f"Skipped 2 sessions in {project}: their files could not be read as Covate quizzes.") == 1
     assert "No quiz sessions to send" not in run.stdout
     as_json = run_sync("--json", cwd=project, env_extra=env)
     assert json.loads(as_json.stdout) == {"synced": 1, "failed": 0, "errors": [], "unreadable": 2}
@@ -281,8 +281,8 @@ def test_the_unreadable_count_adds_up_every_project(tmp_path, ledger):
     as_json = run_sync("--json", one, two, cwd=str(tmp_path), env_extra=env)
     assert json.loads(as_json.stdout)["unreadable"] == 3
     text = run_sync(one, two, cwd=str(tmp_path), env_extra=env)
-    assert text.stderr.count(f"Skipped 1 session in {one}: could not read its file.") == 1
-    assert text.stderr.count(f"Skipped 2 sessions in {two}: could not read their files.") == 1
+    assert text.stderr.count(f"Skipped 1 session in {one}: its file could not be read as a Covate quiz.") == 1
+    assert text.stderr.count(f"Skipped 2 sessions in {two}: their files could not be read as Covate quizzes.") == 1
 
 
 def test_a_stop_still_counts_the_unreadable_sessions_before_it(tmp_path, ledger):
@@ -404,6 +404,121 @@ def test_an_index_that_cannot_be_read_is_rebuilt_from_the_session_files(tmp_path
     assert storage.get_statistics()["total_sessions"] == 3
 
 
+def listing_b_as(change):
+    """The index with session_b's entry changed by change(sessions, i): a shape covate never writes."""
+
+    def spoil(text: str) -> bytes:
+        index = json.loads(text)
+        (i,) = [i for i, entry in enumerate(index["sessions"]) if entry["sid"] == "session_b"]
+        change(index["sessions"], i)
+        return json.dumps(index).encode("utf-8")
+
+    return spoil
+
+
+def in_the_older_form(**values):
+    """The entry with the keys indexes had before the short ones, then `values` over them."""
+
+    def change(sessions, i):
+        entry = sessions[i]
+        sessions[i] = {"session_id": entry["sid"], "filename": entry["fn"], "saved_at": entry["ts"], **values}
+
+    return change
+
+
+ENTRY_SHAPES = [
+    listing_b_as(lambda sessions, i: sessions.__setitem__(i, "session_b")),
+    listing_b_as(lambda sessions, i: sessions.__setitem__(i, None)),
+    listing_b_as(lambda sessions, i: sessions[i].__setitem__("fn", 20261225)),
+    listing_b_as(lambda sessions, i: sessions[i].__setitem__("fn", [sessions[i]["fn"]])),
+    listing_b_as(lambda sessions, i: sessions[i].pop("fn")),
+    listing_b_as(lambda sessions, i: sessions[i].__setitem__("sid", ["session_b"])),
+    listing_b_as(in_the_older_form(filename=20261225)),
+    listing_b_as(in_the_older_form(filename="")),
+    listing_b_as(in_the_older_form(session_id="")),
+]
+ENTRY_SHAPE_IDS = [
+    "an-entry-that-is-a-string",
+    "an-entry-that-is-null",
+    "a-file-name-that-is-a-number",
+    "a-file-name-that-is-a-list",
+    "no-file-name",
+    "an-id-that-is-a-list",
+    "older-keys-with-a-file-name-that-is-a-number",
+    "older-keys-with-an-empty-file-name",
+    "older-keys-with-an-empty-id",
+]
+
+
+@pytest.mark.parametrize("spoil", ENTRY_SHAPES, ids=ENTRY_SHAPE_IDS)
+def test_an_index_listing_a_session_in_a_shape_covate_does_not_write_is_rebuilt(tmp_path, ledger, spoil):
+    """An index edited by hand or written by another tool: every session is still sent and counted."""
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_b", "session_a"])
+    index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
+    index_file.write_bytes(spoil(index_file.read_text(encoding="utf-8")))
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert "Traceback" not in run.stderr, run.stderr
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"synced": 2, "failed": 0, "errors": []}
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == ["session_a", "session_b"]
+
+    # The next save writes an index that lists all three, in the order they were saved.
+    save_in_order(project, ["session_c"])
+    written = json.loads(index_file.read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_b", "session_a", "session_c"]
+    assert written["statistics"]["total_sessions"] == 3
+
+
+@pytest.mark.parametrize("spoil", ENTRY_SHAPES, ids=ENTRY_SHAPE_IDS)
+def test_sessions_can_be_listed_loaded_and_deleted_when_an_entry_is_not_a_shape_covate_writes(tmp_path, spoil):
+    """The MCP keeps its sessions through the same index (session_storage.py) as covate sync reads."""
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_b", "session_a"])
+    folder = Path(project) / ".mcp-sidecar" / "sessions"
+    files = {e["session_id"]: e["filename"] for e in SessionStorageManager(project).list_sessions()}
+    (folder / "index.json").write_bytes(spoil((folder / "index.json").read_text(encoding="utf-8")))
+
+    storage = SessionStorageManager(project)
+
+    assert [e["session_id"] for e in storage.list_sessions()] == ["session_a", "session_b"]
+    assert [e["filename"] for e in storage.list_sessions()] == [files["session_a"], files["session_b"]]
+    assert [storage.load_session(sid)["session_id"] for sid in ("session_a", "session_b")] == ["session_a", "session_b"]
+    assert storage.delete_session("session_b")
+    assert not (folder / files["session_b"]).exists()
+    written = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    assert [entry["sid"] for entry in written["sessions"]] == ["session_a"]
+    assert written["statistics"]["total_sessions"] == 1
+    assert [e["session_id"] for e in SessionStorageManager(project).list_sessions()] == ["session_a"]
+
+
+def test_an_index_in_the_older_form_is_used_as_written(tmp_path, ledger):
+    """Indexes saved before the short keys name a session by "session_id" and "filename"."""
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b"])
+    index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
+    index = json.loads(index_file.read_text(encoding="utf-8"))
+    index["sessions"] = [
+        {"session_id": e["sid"], "filename": e["fn"], "saved_at": e["ts"], "quiz_score": e["qs"], "time_spent": e["t"]}
+        for e in index["sessions"]
+    ]
+    index_file.write_text(json.dumps(index), encoding="utf-8")
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"synced": 2, "failed": 0, "errors": []}
+    # Not rebuilt: a rebuild would write those two back with the short keys.
+    save_in_order(project, ["session_c"])
+    written = json.loads(index_file.read_text(encoding="utf-8"))["sessions"]
+    assert written[:2] == index["sessions"]
+    assert written[2]["sid"] == "session_c"
+
+
 def cut_the_index(project: str) -> Path:
     """Leave the session index the way a process killed while writing it did."""
     index_file = Path(project) / ".mcp-sidecar" / "sessions" / "index.json"
@@ -436,7 +551,7 @@ def test_a_session_file_that_cannot_be_read_is_counted_when_the_index_is_rebuilt
 
     assert run.returncode == 0, run.stderr
     assert sorted(r["body"]["client_id"] for r in stub.requests) == ["session_a", "session_c"]
-    assert run.stderr.count(f"Skipped 1 session in {project}: could not read its file.") == 1
+    assert run.stderr.count(f"Skipped 1 session in {project}: its file could not be read as a Covate quiz.") == 1
     as_json = run_sync("--json", cwd=project, env_extra=env)
     assert json.loads(as_json.stdout) == {"synced": 2, "failed": 0, "errors": [], "unreadable": 1}
 
@@ -470,7 +585,7 @@ def test_a_session_whose_results_are_a_list_is_skipped_and_the_rest_are_sent(tmp
     assert "Traceback" not in run.stderr, run.stderr
     assert run.returncode == 0, run.stderr
     assert sorted(r["body"]["client_id"] for r in stub.requests) == sorted(["session_a", "session_c", *ids])
-    assert run.stderr.count(f"Skipped 1 session in {one}: could not read its file.") == 1
+    assert run.stderr.count(f"Skipped 1 session in {one}: its file could not be read as a Covate quiz.") == 1
     as_json = run_sync("--json", one, two, cwd=str(tmp_path), env_extra=env)
     assert json.loads(as_json.stdout) == {"synced": 3, "failed": 0, "errors": [], "unreadable": 1}
 

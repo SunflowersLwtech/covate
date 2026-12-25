@@ -441,8 +441,9 @@ def cli(argv: list[str]) -> int:
         if stopped:
             print("Stopped there: nothing else was sent.", file=sys.stderr)
         for project, n in unreadable.items():
-            files = "its file" if n == 1 else "their files"
-            print(f"Skipped {_plural(n, 'session')} in {project}: could not read {files}.", file=sys.stderr)
+            # Covers a file that reads but is not a session in the shape covate writes, too.
+            why = "its file could not be read as a Covate quiz" if n == 1 else "their files could not be read as Covate quizzes"
+            print(f"Skipped {_plural(n, 'session')} in {project}: {why}.", file=sys.stderr)
         for project in nothing_to_send:
             print(f"No quiz sessions to send in {project}.")
         for project in without:

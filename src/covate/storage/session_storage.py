@@ -51,17 +51,23 @@ class SessionStorageManager:
         debug_log(f"Session storage initialized at: {self.storage_dir}")
     
     def _load_index(self) -> dict[str, Any]:
-        """Load the session index, rebuild it if it cannot be read, or create a new one."""
+        """Load the session index, rebuild it if it cannot be read or used, or create a new one."""
         data = load_json_file(self.index_file)
-        if isinstance(data, dict) and isinstance(data.get("sessions"), list) and isinstance(data.get("statistics"), dict):
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("sessions"), list)
+            and isinstance(data.get("statistics"), dict)
+            and all(self._names_a_session(entry) for entry in data["sessions"])
+        ):
             return data
         if self.index_file.exists():
-            # Cut short by a process killed mid-write, or not an index at all. Starting empty
+            # Cut short by a process killed mid-write, not an index at all, or listing a session
+            # in a shape covate never writes (edited by hand or by another tool). Starting empty
             # would hide every session saved before it (covate sync would find nothing to
             # send) and the next save would write an index listing only the new one, while
             # their files are all still here. Rebuilt in memory: the next save writes it.
             index, stats = self._index_from_session_files(datetime.now().isoformat())
-            debug_log(f"Could not read {self.index_file}; rebuilt the index from the session files: {stats}")
+            debug_log(f"Could not use {self.index_file}; rebuilt the index from the session files: {stats}")
             return index
 
         return {
@@ -165,6 +171,19 @@ class SessionStorageManager:
     def _get_entry_field(self, entry: dict, field: str, short: str, default: Any = None) -> Any:
         """Get field from entry, supporting both old and new key formats."""
         return entry.get(short) or entry.get(field, default)
+
+    def _names_a_session(self, entry: Any) -> bool:
+        """Whether an index entry gives a session's id and file name as text, as covate writes them.
+
+        Every reader of the index takes both from each entry (load, list, delete, covate sync):
+        an entry that is not an object, or whose file name is a number, a list or missing,
+        stopped them, or left that session out of covate sync without a word.
+        """
+        if not isinstance(entry, dict):
+            return False
+        session_id = self._get_entry_field(entry, "session_id", "sid")
+        filename = self._get_entry_field(entry, "filename", "fn")
+        return isinstance(session_id, str) and session_id != "" and isinstance(filename, str) and filename != ""
 
     def load_session(self, session_id: str) -> dict[str, Any] | None:
         """

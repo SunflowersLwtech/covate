@@ -235,8 +235,18 @@ async def test_schema_bounds_accept_edges(client, project_dir, tool, args):
 # --- learning_session: needs a person at a browser ------------------------------
 
 
-async def test_learning_session_completes_when_user_submits(client, project_dir, monkeypatch):
+@pytest.mark.parametrize("index", ["none-yet", "listing-a-session-as-null"])
+async def test_learning_session_completes_when_user_submits(client, project_dir, monkeypatch, index):
     """Stand in for the browser: submit through the local web UI's own endpoint."""
+    earlier = []
+    if index == "listing-a-session-as-null":
+        # An index edited by hand or written by another tool: the save rebuilds it first.
+        storage = SessionStorageManager(project_dir)
+        storage.save_session(session_id="1700000000_earlier", session_data={"summary": "earlier", "quizzes": QUIZZES})
+        written = json.loads(storage.index_file.read_text(encoding="utf-8"))
+        written["sessions"][0] = None
+        storage.index_file.write_text(json.dumps(written), encoding="utf-8")
+        earlier = ["1700000000_earlier"]
     opened = []
 
     submit_errors = []
@@ -284,10 +294,13 @@ async def test_learning_session_completes_when_user_submits(client, project_dir,
     # the agent's questions, extra keys included, are what the session kept.
     stored = SessionStorageManager(project_dir)
     entries = stored.list_sessions()
-    assert len(entries) == 1
+    assert len(entries) == 1 + len(earlier)
     record = stored.load_session(entries[0].get("sid") or entries[0].get("session_id"))
     assert [q["question"] for q in record["quizzes"]] == [q["question"] for q in QUIZZES]
     assert record["quizzes"][0]["concept"] == "sentinel return values"
+    # The index the save wrote lists the earlier session as well as this one.
+    written = json.loads(stored.index_file.read_text(encoding="utf-8"))["sessions"]
+    assert [entry["sid"] for entry in written] == [*earlier, record["session_id"]]
 
 
 @pytest.mark.timeout(120)
