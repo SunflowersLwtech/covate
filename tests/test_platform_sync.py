@@ -95,6 +95,18 @@ def test_a_record_without_a_session_id_is_not_mapped(empty):
     assert _map_session(record) is None
 
 
+@pytest.mark.parametrize(
+    "value",
+    [0, 0.0, False, True, 7, 7.5, 2**53 + 1, float("nan"), [], ["1792690295_25edc417"], {}],
+    ids=["zero", "zero-point-zero", "false", "true", "a-number", "a-fraction", "past-2-to-the-53", "nan", "an-empty-list", "a-list", "an-object"],
+)
+def test_a_record_whose_session_id_is_not_text_is_not_mapped(value):
+    # The ledger answers 400 to 0 and false and turns the rest into some other text (_map_session).
+    record = json.loads(REAL_SESSION.read_text(encoding="utf-8"))
+    record["session_id"] = value
+    assert _map_session(record) is None
+
+
 @pytest.mark.parametrize("field", ["results", "metadata", "quizzes", "focus_areas", "project_directory"])
 @pytest.mark.parametrize("empty", ["missing", None, [], {}, ""])
 def test_a_missing_or_empty_field_is_read_as_empty(field, empty):
