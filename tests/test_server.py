@@ -441,7 +441,7 @@ async def test_learning_session_rejects_an_answer_that_names_no_option(client, p
 
 
 @pytest.mark.parametrize(
-    "case", [c for c in ANSWER_CASES if c["options"]], ids=lambda c: f"{c['why']}: {c['value']!r}"
+    "case", [c for c in ANSWER_CASES if c["options"]], ids=lambda c: f"{c['why']}: {c['value']!r:.40}"
 )
 def test_answer_check_follows_the_shared_rule(case):
     # The page and the ledger resolve answers by this rule; refuse exactly what it cannot resolve.

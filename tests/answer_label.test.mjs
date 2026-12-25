@@ -9,7 +9,7 @@ const { cases } = JSON.parse(readFileSync(new URL('./fixtures/answer_cases.json'
 
 describe('quiz page resolves answers like the MCP and the ledger', () => {
     for (const c of cases) {
-        it(`${c.why}: ${JSON.stringify(c.value)}`, () => {
+        it(`${c.why}: ${JSON.stringify(c.value).slice(0, 40)}`, () => {
             assert.equal(optionIndex(c.value, c.options), c.index);
             assert.equal(answerLabel(c.value, c.options), c.index === null ? null : String.fromCharCode(65 + c.index));
         });

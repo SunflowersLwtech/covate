@@ -306,14 +306,26 @@ def cut_inside_a_character(text: str) -> bytes:
     return data[: first + 1]
 
 
+def nested_too_deep(text: str) -> bytes:
+    """The record with one more key, nested deeper than the json module reads.
+
+    covate writes a few levels; a file edited by hand or written by another tool can hold
+    more. A million levels: Python 3.11 reads about a thousand, 3.12 ten thousand, 3.14 on
+    macOS about 116,000.
+    """
+    depth = 1_000_000
+    return (text.rstrip()[:-1] + ', "notes": ' + "[" * depth + "]" * depth + "}").encode("utf-8")
+
+
 @pytest.mark.parametrize(
     "spoil",
     [
         cut_inside_a_character,
         lambda text: json.dumps([json.loads(text)]).encode("utf-8"),
         lambda text: json.dumps(text).encode("utf-8"),
+        nested_too_deep,
     ],
-    ids=["cut-inside-a-utf8-character", "a-json-list", "a-json-string"],
+    ids=["cut-inside-a-utf8-character", "a-json-list", "a-json-string", "nested-too-deep"],
 )
 def test_an_unreadable_session_file_does_not_stop_the_projects_after_it(tmp_path, ledger, spoil):
     stub = ledger(200)
@@ -367,8 +379,9 @@ def dropping(key: str):
         lambda text: json.dumps([json.loads(text)]).encode("utf-8"),
         dropping("sessions"),
         dropping("statistics"),
+        nested_too_deep,
     ],
-    ids=["cut-inside-a-utf8-character", "a-json-list", "no-sessions-list", "no-statistics"],
+    ids=["cut-inside-a-utf8-character", "a-json-list", "no-sessions-list", "no-statistics", "nested-too-deep"],
 )
 def test_an_index_that_cannot_be_read_is_rebuilt_from_the_session_files(tmp_path, ledger, spoil):
     stub = ledger(200)
@@ -407,8 +420,8 @@ def spoil_keeping_its_time(session_file: Path, spoil) -> None:
 
 @pytest.mark.parametrize(
     "spoil",
-    [cut_inside_a_character, lambda text: json.dumps([json.loads(text)]).encode("utf-8")],
-    ids=["cut-inside-a-utf8-character", "a-json-list"],
+    [cut_inside_a_character, lambda text: json.dumps([json.loads(text)]).encode("utf-8"), nested_too_deep],
+    ids=["cut-inside-a-utf8-character", "a-json-list", "nested-too-deep"],
 )
 def test_a_session_file_that_cannot_be_read_is_counted_when_the_index_is_rebuilt(tmp_path, ledger, spoil):
     stub = ledger(200)
@@ -690,6 +703,78 @@ def test_a_saved_answer_outside_a_to_z_does_not_stop_the_run(tmp_path, ledger):
     assert sorted(sent) == ["s_no", "s_sharp", "s_yes"]
     # Sent as written, with correctness unknown, like any answer that names no option.
     assert (sent["s_sharp"]["correct_answer"], sent["s_sharp"]["is_correct"]) == ("ß", None)
+
+
+def test_an_answer_of_more_digits_than_python_reads_does_not_stop_the_run(tmp_path, ledger):
+    """int() refuses more than 4300 digits. covate never saves such an answer; a hand-edited file can."""
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    storage = SessionStorageManager(project)
+    long = "1" * 5000
+    zeros = "0" * 4999 + "1"
+    for session_id, answer, pick in (
+        ("s_long_answer", long, "A"),
+        ("s_long_pick", "yes", long),
+        ("s_zeros", zeros, zeros),
+        ("s_plain", "yes", "A"),
+    ):
+        storage.save_session(
+            session_id=session_id,
+            session_data={"summary": session_id, "quizzes": [{"question": "Q?", "options": ["yes", "no"], "answer": answer, "explanation": "b"}]},
+            quiz_score=0,
+            answers=[{"question": 0, "answer": pick}],
+        )
+
+    run = run_sync("--json", cwd=project, env_extra={"COVATE_SYNC_URL": stub.url, "COVATE_SYNC_TOKEN": TOKEN})
+
+    assert "Traceback" not in run.stderr, run.stderr
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"synced": 4, "failed": 0, "errors": []}
+    sent = {r["body"]["client_id"]: r["body"]["answers"][0] for r in stub.requests}
+    assert sorted(sent) == ["s_long_answer", "s_long_pick", "s_plain", "s_zeros"]
+    # Too long to be an index: sent as written, with correctness unknown.
+    assert (sent["s_long_answer"]["correct_answer"], sent["s_long_answer"]["is_correct"]) == (long, None)
+    assert (sent["s_long_pick"]["user_answer"], sent["s_long_pick"]["is_correct"]) == (long, None)
+    # Leading zeros dropped, as the quiz page and the ledger read it: option 1.
+    assert (sent["s_zeros"]["correct_answer"], sent["s_zeros"]["user_answer"], sent["s_zeros"]["is_correct"]) == ("no", "no", True)
+
+
+def nested(depth: int) -> list:
+    """A list nested `depth` deep, built without recursion."""
+    value: list = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize("where", ["focus_areas", "options"])
+def test_a_value_too_deep_to_send_is_counted_and_the_rest_are_sent(tmp_path, ledger, monkeypatch, where):
+    """A file nested almost as deep as json reads loads, then str() or json.dumps recurses too far.
+
+    The depth at which that happens depends on the Python version and the stack, so the record
+    is handed over in memory: an option's str() and the body's json.dumps (the topic is the
+    first focus area) both go past the limit.
+    """
+    stub = ledger(200)
+    project = make_project(tmp_path)
+    save_in_order(project, ["session_a", "session_b", "session_c"])
+    load_session = SessionStorageManager.load_session
+
+    def load_with_a_deep_value(self, session_id):
+        record = load_session(self, session_id)
+        if session_id == "session_b":
+            if where == "focus_areas":
+                record["focus_areas"] = [nested(200_000)]
+            else:
+                record["quizzes"][0]["options"] = ["yes", nested(200_000)]
+        return record
+
+    monkeypatch.setattr(SessionStorageManager, "load_session", load_with_a_deep_value)
+
+    summary, stopped = platform_sync._sync_project(project, stub.url, TOKEN)
+
+    assert (summary, stopped) == ({"synced": 2, "failed": 0, "errors": [], "unreadable": 1}, False)
+    assert sorted(r["body"]["client_id"] for r in stub.requests) == ["session_a", "session_c"]
 
 
 def test_an_unreachable_ledger_stops_the_run_at_the_first(tmp_path):
